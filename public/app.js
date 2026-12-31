@@ -173,217 +173,190 @@ function mark(flag = true) {
   if ($('save')) $('save').hidden = !flag;
 }
 function events(items) {
-  return (
-    items
-      .map(
-        (e) =>
-          '<div class="row"><div class="circle">' +
-          icon(3) +
-          '</div><div class="grow"><strong>' +
-          esc(e.title) +
-          '</strong><small>' +
-          esc(stamp(e.ts) + ' · ' + e.channel + ' · ' + kinds[e.kind]) +
-          '</small>' +
-          (e.error ? '<small class="bad">' + esc(e.error) + '</small>' : '') +
-          '</div>' +
-          badge(e.status === 'accepted' ? '接口已接收' : '失败', e.status === 'accepted' ? 'good' : 'failed') +
-          '</div>',
-      )
-      .join('') || empty('还没有推送记录')
-  );
+  const ok = items.filter((e) => e.status === 'accepted').length;
+  const fail = items.length - ok;
+  const summary =
+    '<div class="ev-stats">' +
+    '<div class="ev-stat"><span>推送记录</span><b>' + items.length + '</b><small>最近 100 条</small></div>' +
+    '<div class="ev-stat good"><span>接口已接收</span><b>' + ok + '</b><small>发送成功</small></div>' +
+    '<div class="ev-stat' + (fail ? ' bad' : '') + '"><span>发送失败</span><b>' + fail + '</b><small>' + (fail ? '请检查渠道配置或网络' : '暂无失败记录') + '</small></div>' +
+    '</div>';
+  const list = items.length
+    ? '<section class="box ev-box"><div class="lg-box-head"><h2>最近推送记录</h2><span>按时间倒序</span></div><div class="ev-list">' +
+      items
+        .map(
+          (e) =>
+            '<div class="ev-row"><span class="ev-dot ' + (e.status === 'accepted' ? 'ok' : 'fail') + '">' + icon(3) + '</span><div class="ev-main"><div class="ev-title">' +
+            esc(e.title) + '<span class="badge ' + (e.status === 'accepted' ? 'good' : 'failed') + '">' + (e.status === 'accepted' ? '已接收' : '失败') + '</span></div><small>' +
+            esc(stamp(e.ts)) + ' · ' + esc(e.channel) + ' · ' + esc(kinds[e.kind] || e.kind) + '</small>' +
+            (e.error ? '<small class="bad">' + esc(e.error) + '</small>' : '') +
+            '</div></div>',
+        )
+        .join('') +
+      '</div></section>'
+    : '<section class="box"><div class="ev-empty"><div class="ev-empty-icon">' + icon(2) + '</div><h2>还没有推送记录</h2><p>车辆行程、充电完成或报表触发推送后，会在这里按时间倒序展示发送结果。</p></div></section>';
+  return '<div class="ev-page">' + summary + list + '</div>';
 }
 function dashboard() {
   const m = d.trips,
     c = d.charging,
     p = d.pos,
     peak = Math.max(1, ...d.daily.map((x) => x.km));
-  const metric = (title, v, u, sub) =>
-    '<div class="box"><p>' +
-    title +
-    '</p><div class="num">' +
-    v +
-    '<small>' +
-    u +
-    '</small></div><small>' +
-    esc(sub) +
-    '</small></div>';
-  const chart = d.daily
-    .map(
-      ({ d: day, km }) =>
-        '<div class="col" title="' +
-        day +
-        ' · ' +
-        num(km) +
-        ' km">' +
-        (km ? '<b>' + num(km, 0) + '</b>' : '') +
-        '<i style="height:' +
-        (km / peak) * 100 +
-        '%"></i><small>' +
-        day.slice(-2) +
-        '</small></div>',
-    )
-    .join('');
+  const dailyTotal = d.daily.reduce((n, v) => n + v.km, 0);
+  const activeDays = d.daily.filter((x) => x.km >= 1).length;
+  const peakDay = d.daily.reduce((a, b) => (b.km > a.km ? b : a), d.daily[0]);
   const state =
     { offline: '离线', online: '在线', asleep: '休眠', charging: '充电中', driving: '行驶中' }[
       d.mqtt.fields.state || d.state
     ] || '暂无数据';
-  return (
-    '<div class="stats">' +
-    metric('本月行驶', num(m.km), 'km', m.n + ' 次行程') +
-    metric('本月驾驶', num(m.minutes / 60), '小时', m.minutes + ' 分钟') +
-    metric(
+  const stateCls = ['online', 'charging', 'driving'].includes(d.mqtt.fields.state || d.state) ? 'good' : '';
+  const cards = [
+    ['本月行驶', num(m.km), 'km', m.n + ' 次行程 · 平均 ' + num(m.n ? m.km / m.n : 0) + ' km'],
+    ['本月驾驶', num(m.minutes / 60), '小时', m.minutes + ' 分钟 · 最高 ' + num(m.vmax || 0, 0) + ' km/h'],
+    [
       '本月充入电池',
       num(c.kwh, 2),
       'kWh',
       c.receipts ? c.receipts + ' 笔订单计费 ' + num(c.billed, 3) + ' kWh' : c.n + ' 次充电',
-    ) +
-    metric(
+    ],
+    [
       c.estimates ? '充电费用（含暂估）' : '已记充电费用',
       c.costed || c.estimates ? num(c.cost + c.estimated, 2) : '—',
       '元',
-      c.costed + ' 次已记 · ' + c.estimates + ' 次暂估 · ' + (c.n - c.costed - c.estimates) + ' 次未记',
-    ) +
-    '</div>' +
-    '<div class="split"><section class="box chartbox"><div class="between"><h2>近 14 天里程</h2><small>单位 km</small></div><p>' +
-    d.daily[0].d.slice(5) +
-    ' 至 ' +
-    d.daily.at(-1).d.slice(5) +
-    ' · 共 ' +
-    num(d.daily.reduce((n, v) => n + v.km, 0)) +
-    ' km</p><div class="chart">' +
-    chart +
-    '</div></section>' +
-    '<section class="box dark"><div class="between"><h2>' +
-    esc(d.car.name) +
-    '</h2>' +
-    badge(state) +
-    '</div><p>最近采样 · ' +
-    esc(p?.updatedAt || '暂无记录') +
-    '</p><div class="num">' +
-    num(p?.battery, 0) +
-    '<small>% 电量</small></div><div class="battery"><div style="width:' +
-    Math.min(100, Math.max(0, p?.battery || 0)) +
-    '%"></div></div><div class="between"><div><small>表显续航</small><b>' +
-    num(p?.rangeKm, 0) +
-    ' km</b></div><div><small>总里程</small><b>' +
-    num(p?.odometer, 0) +
-    ' km</b></div></div></section></div>' +
-    '<div class="split">' +
-    box(
-      '最近行程',
-      d.recent
-        .slice(0, 5)
-        .map(
-          (x) =>
-            '<div class="row"><span class="circle">' +
-            icon(3) +
-            '</span><div class="grow"><strong>' +
-            esc(x.from || '未知地点') +
-            ' → ' +
-            esc(x.to || '未知地点') +
-            '</strong><small>' +
-            esc(x.stamp) +
-            '</small></div><b>' +
-            num(x.km) +
-            ' km</b><small>' +
-            x.minutes +
-            ' 分</small>' +
-            link('预览', 'drive', x.id) +
-            '</div>',
-        )
-        .join('') || empty('暂无行程'),
-    ) +
-    '<section class="box"><div class="between"><h2>通知服务</h2>' +
-    badge(online() ? '运行正常' : '轮询异常', online() ? 'good' : 'warn') +
-    '</div>' +
-    kv('MQTT', d.mqtt.connected ? '已连接' : '未连接') +
+      c.costed + ' 次已记 · ' + c.estimates + ' 次暂估 · ' + Math.max(0, c.n - c.costed - c.estimates) + ' 次未记',
+    ],
+  ];
+  const chart = d.daily
+    .map(
+      ({ d: day, km }) =>
+        '<div class="col" title="' + day + ' · ' + num(km) + ' km">' +
+        (km ? '<b>' + num(km, 0) + '</b>' : '') +
+        '<i style="height:' + (km / peak) * 100 + '%"></i><small>' + day.slice(-2) + '</small></div>',
+    )
+    .join('');
+  return (
+    '<div class="ov-page">' +
+    '<div class="ov-top">' +
+    '<section class="ov-car"><div class="ov-car-head"><div><span class="lg-eyebrow">当前车辆</span><h2>' + esc(d.car.name) + '</h2></div>' + badge(state, stateCls) + '</div>' +
+    '<div class="ov-battery"><div class="ov-battery-num">' + num(p?.battery, 0) + '<small>% 电量</small></div><span>最近采样 · ' + esc(p?.updatedAt || '暂无记录') + '</span></div>' +
+    '<div class="battery"><div style="width:' + Math.min(100, Math.max(0, p?.battery || 0)) + '%"></div></div>' +
+    '<div class="ov-car-foot"><div><span>表显续航</span><b>' + num(p?.rangeKm, 0) + ' km</b></div><div><span>总里程</span><b>' + num(p?.odometer, 0) + ' km</b></div><div><span>消息通道</span><b>' + (d.mqtt.connected ? 'MQTT 已连接' : 'MQTT 未连接') + '</b></div></div>' +
+    '</section>' +
+    '<div class="ov-metrics">' +
+    cards
+      .map(
+        ([title, v, u, sub]) =>
+          '<div class="ov-metric"><span>' + title + '</span><div class="ov-metric-num">' + v + '<small>' + u + '</small></div><small>' + esc(sub) + '</small></div>',
+      )
+      .join('') +
+    '</div></div>' +
+    '<div class="ov-mid">' +
+    '<section class="box chartbox ov-chartbox"><div class="between"><div><h2>近 14 天里程</h2><p>' + d.daily[0].d.slice(5) + ' 至 ' + d.daily.at(-1).d.slice(5) + '</p></div><div class="ov-chart-sum"><b>' + num(dailyTotal) + ' km</b><small>' + activeDays + ' 天有出行 · 单日最高 ' + num(peakDay?.km || 0) + ' km</small></div></div><div class="chart">' + chart + '</div></section>' +
+    '<section class="box ov-service"><div class="lg-box-head"><h2>通知服务</h2>' + badge(online() ? '运行正常' : '轮询异常', online() ? 'good' : 'warn') + '</div>' +
+    '<div class="ov-service-grid">' +
+    kv('MQTT 连接', d.mqtt.connected ? '已连接' : '未连接') +
     kv('已配置渠道', Object.keys(s.channels).length + ' 个') +
     kv('最近轮询', stamp(d.heartbeat).split(' ').at(-1)) +
-    '<div class="row">' +
-    link('查看推送记录', 'page', 2) +
-    link('管理推送渠道', 'page', 3) +
-    '</div></section></div>'
+    kv('车型', (s.cars?.[id]?.vehicle || '未填写').split('·')[0].trim()) +
+    '</div><div class="ov-links">' + link('查看推送记录', 'page', 2) + link('查看推送渠道', 'page', 3) + '</div></section>' +
+    '</div>' +
+    box(
+      '最近行程',
+      '<div class="ov-trips">' +
+        (d.recent
+          .slice(0, 5)
+          .map(
+            (x) =>
+              '<div class="ov-trip"><span class="circle">' + icon(3) + '</span><div class="grow"><strong>' + esc(x.from || '未知地点') + ' → ' + esc(x.to || '未知地点') + '</strong><small>' + esc(x.stamp) + ' · ' + x.minutes + ' 分钟</small></div><b>' + num(x.km) + ' km</b>' + link('预览', 'drive', x.id) + '</div>',
+          )
+          .join('') || empty('暂无行程')) +
+      '</div>',
+    ) +
+    '</div>'
   );
 }
 function detailTripsView() {
   if (!detailTrips) return box('全部里程', empty('正在加载…'));
+  const rows = detailTrips.rows || [];
+  if (!rows.length) return box('全部里程', empty('暂无行程记录'));
+  const totalKm = rows.reduce((n, x) => n + x.km, 0);
+  const totalMin = rows.reduce((n, x) => n + x.minutes, 0);
+  const byDay = {};
+  for (const x of rows) (byDay[x.stamp.slice(0, 10)] ||= []).push(x);
+  const places = detailTrips.places || [];
+  const maxPlace = places[0]?.n || 1;
   return (
-    box(
-      '常用地点 · 按历史行程起点和终点出现次数',
-      detailTrips.places.length
-        ? detailTrips.places
+    '<div class="tr-page">' +
+    '<div class="tr-stats">' +
+    '<div class="kd-stat"><span>全部行程</span><b>' + rows.length + '<small> 次</small></b><small>最近 ' + esc(rows[0].stamp.slice(0, 10)) + '</small></div>' +
+    '<div class="kd-stat"><span>累计里程</span><b>' + num(totalKm) + '<small> km</small></b><small>平均单次 ' + num(rows.length ? totalKm / rows.length : 0) + ' km</small></div>' +
+    '<div class="kd-stat"><span>累计驾驶</span><b>' + num(totalMin / 60) + '<small> 小时</small></b><small>' + totalMin + ' 分钟</small></div>' +
+    '<div class="kd-stat"><span>常用地点</span><b>' + places.length + '<small> 个</small></b><small>按起终点出现次数统计</small></div>' +
+    '</div>' +
+    (places.length
+      ? '<section class="box"><div class="lg-box-head"><h2>常用地点</h2><span>历史行程起点与终点出现次数</span></div><div class="tr-places">' +
+        places
+          .slice(0, 8)
+          .map(
+            (p, i) =>
+              '<div class="tr-place"><span class="lg-rank' + (i === 0 ? ' first' : '') + '">' + (i + 1) + '</span><div class="tr-place-main"><strong>' + esc(p.name) + '</strong><div class="tr-place-bar"><i style="width:' + ((p.n / maxPlace) * 100).toFixed(1) + '%"></i></div></div><b>' + p.n + ' 次</b></div>',
+          )
+          .join('') +
+        '</div></section>'
+      : '') +
+    '<section class="box"><div class="lg-box-head"><h2>行程明细</h2><span>' + rows.length + ' 条 · 按日期分组</span></div>' +
+    Object.entries(byDay)
+      .map(([day, list]) => {
+        const dSum = list.reduce((n, x) => n + x.km, 0);
+        return (
+          '<div class="tr-day"><div class="lg-month-head"><h3>' + esc(day) + '</h3><span>' + list.length + ' 次 · ' + num(dSum) + ' km</span></div>' +
+          list
             .map(
-              (p) =>
-                '<div class="row"><div class="grow"><strong>' +
-                esc(p.name) +
-                '</strong><small>' +
-                num(p.lat, 5) +
-                ', ' +
-                num(p.lon, 5) +
-                '</small></div><b>' +
-                p.n +
-                ' 次</b></div>',
+              (x) =>
+                '<div class="tr-row"><div class="tr-time"><b>' + esc(x.stamp.slice(11, 16)) + '</b><span>' + esc(x.endTime || '') + '</span></div><div class="tr-route"><strong>' + esc(x.from) + ' → ' + esc(x.to) + '</strong><small>驾驶 ' + x.minutes + ' 分钟</small></div><div class="tr-km"><b>' + num(x.km) + ' km</b></div>' + link('预览', 'drive', x.id) + '</div>',
             )
-            .join('')
-        : empty('暂无地点'),
-    ) +
-    box(
-      '全部里程 · ' +
-        detailTrips.rows.length +
-        ' 条',
-      detailTrips.rows
-        .map(
-          (x) =>
-            '<div class="row"><span class="circle">' +
-            icon(3) +
-            '</span><div class="grow"><strong>' +
-            esc(x.from) +
-            ' → ' +
-            esc(x.to) +
-            '</strong><small>' +
-            esc(x.stamp) +
-            ' – ' +
-            esc(x.endTime) +
-            '</small></div><b>' +
-            num(x.km) +
-            ' km</b><small>' +
-            x.minutes +
-            ' 分</small>' +
-            link('预览', 'drive', x.id) +
-            '</div>',
-        )
-        .join('') || empty('暂无行程'),
-    )
+            .join('') +
+          '</div>'
+        );
+      })
+      .join('') +
+    '</section></div>'
   );
 }
 function detailChargesView() {
   if (!detailCharges) return box('全部充电', empty('正在加载…'));
-  return box(
-    '全部充电 · ' +
-      detailCharges.rows.length +
-      ' 条',
-    detailCharges.rows
+  const rows = detailCharges.rows || [];
+  if (!rows.length) return box('全部充电', empty('暂无充电记录'));
+  const paidSum = rows.reduce((n, x) => n + (x.paid !== undefined ? x.paid : x.cost || 0), 0);
+  const addedSum = rows.reduce((n, x) => n + (x.added || 0), 0);
+  const billedSum = rows.reduce((n, x) => n + (x.billedKwh !== undefined ? x.billedKwh : 0), 0);
+  const minutesSum = rows.reduce((n, x) => n + (x.minutes || 0), 0);
+  const unit = billedSum ? paidSum / billedSum : 0;
+  const reasonNames = { manual: '用户主动结束', complete: '正常完成', fault: '设备或供电异常', unknown: '原因未确认' };
+  return (
+    '<div class="cg-page">' +
+    '<div class="tr-stats">' +
+    '<div class="kd-stat"><span>充电次数</span><b>' + rows.length + '<small> 次</small></b><small>累计 ' + minutesSum + ' 分钟</small></div>' +
+    '<div class="kd-stat"><span>充入电池</span><b>' + num(addedSum, 2) + '<small> kWh</small></b><small>车端输入合计 ' + num(rows.reduce((n, x) => n + (x.input || 0), 0), 2) + ' kWh</small></div>' +
+    '<div class="kd-stat"><span>充电费用</span><b>¥' + num(paidSum, 2) + '</b><small>已记 ' + rows.filter((x) => x.paid !== undefined || x.cost != null).length + ' 次</small></div>' +
+    '<div class="kd-stat"><span>平均电价</span><b>' + (unit ? '¥' + num(unit, 2) + '<small>/kWh</small>' : '—') + '</b><small>按订单计费电量折算</small></div>' +
+    '</div>' +
+    '<section class="box"><div class="lg-box-head"><h2>充电记录</h2><span>' + rows.length + ' 条 · 按时间倒序</span></div>' +
+    rows
       .map((x) => {
-        const money = x.paid !== undefined ? '实付 ¥' + num(x.paid, 2) : x.cost != null ? '¥' + num(x.cost, 2) : '';
-        const kwh = x.billedKwh !== undefined ? '计费 ' + num(x.billedKwh, 3) : '输入 ' + num(x.input, 2);
+        const money = x.paid !== undefined ? x.paid : x.cost;
+        const unitPrice = x.paid !== undefined && x.billedKwh ? x.paid / x.billedKwh : null;
         return (
-          '<div class="row"><span class="circle">' +
-          icon(9) +
-          '</span><div class="grow"><strong>' +
-          esc(x.station) +
-          '</strong><small>' +
-          esc(x.stamp) +
-          (x.endTime ? ' – ' + esc(x.endTime) : '') +
-          ' · ' +
-          kwh +
-          ' kWh · ' +
-          x.minutes +
-          ' 分</small></div>' +
-          (money ? '<b>' + money + '</b>' : '') +
-          '</div>'
+          '<div class="cg-card"><div class="cg-head"><div><strong>' + esc(x.station) + '</strong><small>' + esc(x.stamp) + (x.endTime ? ' – ' + esc(x.endTime) : '') + ' · ' + x.minutes + ' 分钟</small></div><div class="cg-price">' + (money != null ? '<b>¥' + num(money, 2) + '</b>' + (unitPrice ? '<small>¥' + num(unitPrice, 3) + '/kWh</small>' : '') : '<small>未记费用</small>') + '</div></div>' +
+          '<div class="cg-grid">' +
+          '<div><span>车端输入</span><b>' + num(x.input, 2) + ' kWh</b></div>' +
+          '<div><span>电池增加</span><b>' + num(x.added, 2) + ' kWh</b></div>' +
+          '<div><span>订单计费电量</span><b>' + (x.billedKwh !== undefined ? num(x.billedKwh, 3) + ' kWh' : '未录入') + '</b></div>' +
+          '</div></div>'
         );
       })
-      .join('') || empty('暂无充电记录'),
+      .join('') +
+    '</section></div>'
   );
 }
 function ledgerView() {
@@ -647,40 +620,27 @@ function preview() {
   for (const key of d.drivers) list['demo:' + key] = '模拟 · ' + drivers[key];
   if (!list[channel]) channel = Object.keys(list)[0];
   return (
-    '<div class="preview"><div class="stack">' +
-    box(
-      '预览设置',
-      '<div class="stack" style="margin-top:18px">' +
-        select('消息类型', 'kind', Object.fromEntries(d.kinds.map((k) => [k, kinds[k]])), kind) +
-        select('渠道 · 模拟项无需凭据', 'channel', list, channel) +
-        select(
-          '样式 · 仅影响预览',
-          'style',
-          {
-            '': '默认设置',
-            compact: '精简摘要',
-            text: '纯文本',
-            ...(channel === 'demo:pushplus' || s.channels[channel]?.type === 'pushplus'
-              ? { markdown: 'Markdown' }
-              : {}),
-          },
-          style,
-        ) +
-        (kind === 'trip'
-          ? select(
-              '行程',
-              'drive',
-              Object.fromEntries(d.recent.map((r) => [r.id, r.stamp + ' · ' + num(r.km) + ' km']).reverse()),
-              drive || d.recent[0]?.id,
-            )
-          : '') +
-        '<button class="primary" data-cmd="preview">生成预览</button></div>',
-    ) +
-    '<div class="tip">预览不会发送通知。图文为浏览器模拟，客户端可能过滤样式。' +
+    '<div class="pv-page">' +
+    '<section class="box pv-settings"><span class="lg-eyebrow pv-eyebrow">预览设置</span><h2>选择要查看的通知</h2><p class="pv-hint">挑选消息类型、接收渠道和样式，右侧会按该渠道的真实渲染规则生成效果。</p>' +
+    '<div class="pv-fields">' +
+    select('消息类型', 'kind', Object.fromEntries(d.kinds.map((k) => [k, kinds[k]])), kind) +
+    select('接收渠道', 'channel', list, channel) +
+    select('消息样式', 'style', {
+      '': '渠道默认设置',
+      compact: '精简摘要',
+      text: '纯文本',
+      ...(channel === 'demo:pushplus' || s.channels[channel]?.type === 'pushplus' ? { markdown: 'Markdown' } : {}),
+    }, style) +
+    (kind === 'trip'
+      ? select('选择行程', 'drive', Object.fromEntries(d.recent.map((r) => [r.id, r.stamp + ' · ' + num(r.km) + ' km']).reverse()), drive || d.recent[0]?.id)
+      : '') +
+    '</div><button class="primary pv-btn" data-cmd="preview">生成预览</button>' +
+    '<div class="tip pv-tip">预览不会发送通知。图文为浏览器模拟，微信等客户端可能过滤部分样式。' +
     (d.external ? '面板只读取已有地名缓存，实际推送可能补充地标。' : '') +
-    '</div><div id="budget"></div></div><div class="screen"><div class="phone" id="phone">' +
+    '</div></section>' +
+    '<div class="pv-stage"><div class="pv-stage-head"><span>客户端呈现效果</span><small>实时模拟</small></div><div class="screen"><div class="phone" id="phone">' +
     empty('正在生成…') +
-    '</div></div></div>'
+    '</div></div><div id="budget"></div></div></div>'
   );
 }
 async function showPreview() {
@@ -731,33 +691,33 @@ async function showPreview() {
 }
 function channels() {
   const styleNames = { auto: '渠道默认', compact: '简洁', markdown: 'Markdown', text: '纯文本' };
+  const names = Object.keys(s.channels);
+  const defaultName = (s.routes.default || []).map((n) => n).join('、') || '未设置';
+  const cards = Object.entries(s.channels)
+    .map(([name, c]) => {
+      const rows = [
+        ['消息样式', styleNames[c.style || 'auto'] || c.style || '渠道默认'],
+        ...(c.prefix ? [['标题前缀', c.prefix]] : []),
+        ...(c.footer ? [['附加文字', c.footer]] : []),
+        ...(c.type === 'pushplus'
+          ? [['隐藏路线图', c.hideMap ? '是' : '否'], ['卡片强调色', c.accent || '#2563eb']]
+          : []),
+        ...(c.type === 'bark' && c.sound ? [['提示音', c.sound]] : []),
+        [c.type === 'pushplus' ? '访问令牌' : '接口地址', c.token || c.url ? '已配置（已脱敏）' : '使用默认配置'],
+      ];
+      return (
+        '<section class="box ch-card"><div class="ch-head"><div class="ch-icon">' + icon(3) + '</div><div class="grow"><h2>' + esc(drivers[c.type] || c.type) + ' · ' + esc(name) + '</h2><small>接收渠道</small></div>' + badge('已配置', 'good') + '</div>' +
+        '<div class="ch-rows">' + rows.map(([k, v]) => kv(k, v)).join('') + '</div></section>'
+      );
+    })
+    .join('');
   return (
-    Object.entries(s.channels)
-      .map(([name, c]) => {
-        const rows = [
-          ['类型', drivers[c.type]],
-          ['消息样式', styleNames[c.style || 'auto'] || c.style || '渠道默认'],
-          ...(c.prefix ? [['标题前缀', c.prefix]] : []),
-          ...(c.footer ? [['附加文字', c.footer]] : []),
-          ...(c.type === 'pushplus'
-            ? [
-                ['隐藏路线图', c.hideMap ? '是' : '否'],
-                ['卡片强调色', c.accent || '#2563eb'],
-              ]
-            : []),
-          ...(c.type === 'bark' && c.sound ? [['提示音', c.sound]] : []),
-          [
-            c.type === 'pushplus' ? 'Token' : '接口地址',
-            c.token || c.url ? '已配置（已脱敏）' : '使用默认配置',
-          ],
-        ];
-        return box(
-          (drivers[c.type] || c.type) + ' · ' + name,
-          rows.map(([k, v]) => kv(k, v)).join(''),
-        );
-      })
-      .join('') +
-    '<div class="tip">本页只展示当前推送渠道配置，新增或修改渠道请由维护者在配置文件中完成。</div>'
+    '<div class="ch-page"><div class="ch-summary">' +
+    '<div class="kd-stat"><span>已配置渠道</span><b>' + names.length + '<small> 个</small></b><small>' + esc(names.join('、')) + '</small></div>' +
+    '<div class="kd-stat"><span>默认接收渠道</span><b class="kd-text">' + esc(defaultName) + '</b><small>未单独分配的消息走默认渠道</small></div>' +
+    '<div class="kd-stat"><span>消息类别</span><b>' + d.kinds.length + '<small> 类</small></b><small>行程、充电、报表、提醒与测试</small></div>' +
+    '</div><div class="ch-grid">' + (cards || empty('尚未配置推送渠道')) + '</div>' +
+    '<div class="tip">本页只展示当前推送渠道配置和脱敏状态，新增或修改渠道由维护者在配置文件中完成。</div></div>'
   );
 }
 function routes() {
@@ -766,7 +726,7 @@ function routes() {
   const map = global ? s.routes : local;
   const names = Object.keys(s.channels);
   const label = (n) => (n === s.channels[n]?.type ? drivers[n] : n);
-  const rows = ['default', ...d.kinds]
+  const list = ['default', ...d.kinds]
     .filter((k) => global || k !== 'family')
     .map((k) => {
       const family = k === 'family';
@@ -797,31 +757,42 @@ function routes() {
         result = badge('未开启') + link('费用与报表', 'page', 6);
       if (k === 'alert' && !(s.cars?.[id]?.alerts ?? s.alerts)?.length)
         result = badge('未开启') + link('车辆提醒', 'page', 5);
-      const choices = names
-        .map((n) => badge(label(n), selected.includes(n) ? 'good' : ''))
-        .join(' ');
-      return `<div class="route-row">
-      <div><strong>${k === 'default' ? (global ? '全局默认' : '本车默认') : kinds[k]}</strong><small>${source}</small></div>
-      <div class="route-options"><div class="chips">${choices}</div></div>
-      <div class="route-result">${result}${vehicleOverride ? '<small>本车设置优先</small>' : ''}</div>
-    </div>`;
+      const choices = names.map((n) => badge(label(n), selected.includes(n) ? 'good' : 'off')).join(' ');
+      const reportsOff = ['monthly', 'yearly', 'family'].includes(k) && !s.reports?.includes(k);
+      const alertsOff = k === 'alert' && !(s.cars?.[id]?.alerts ?? s.alerts)?.length;
+      return {
+        k,
+        title: k === 'default' ? (global ? '全局默认' : '本车默认') : kinds[k],
+        source,
+        choices,
+        result,
+        off: !selected.length || reportsOff || alertsOff,
+        override: vehicleOverride ? '本车设置优先' : '',
+      };
     });
-  return `<section class="box routing">
-    <div class="between"><h2>哪些消息发到哪里？</h2><select id="scope" aria-label="接收范围">${opts({ global: '全局配置', car: '仅 ' + d.car.name }, scope)}</select></div>
-    <div class="tip">本页只展示当前路由配置；亮起的标签为该类型实际使用的渠道，修改请由维护者在配置文件中完成。</div>
-    <div class="route-row route-head"><span>消息类型</span><span>当前选中渠道</span><span>${esc(d.car.name)} · 当前结果</span></div>
-    ${rows.join('')}
-    <details><summary>全局配置和本车设置同时存在时，按哪个发送？</summary>
-    <p>按“本车该类型 → 本车默认 → 全局该类型 → 全局默认”的顺序，使用第一项已设置的规则。明确留空也算已设置。家庭月报汇总所有车辆，只使用全局的家庭月报渠道。</p></details>
-  </section>`;
+  const defaultChannels = (s.routes.default ?? []).map(label).join('、') || '未设置';
+  const rows = list
+    .map(
+      (x) =>
+        '<div class="rt-row' + (x.off ? ' off' : '') + '"><div class="rt-type"><strong>' + x.title + '</strong><small>' + x.source + '</small></div><div class="rt-choices"><div class="chips">' + x.choices + '</div></div><div class="rt-result">' + x.result + (x.override ? '<small>' + x.override + '</small>' : '') + '</div></div>',
+    )
+    .join('');
+  return '<div class="rt-page"><section class="box routing"><div class="between"><div><span class="lg-eyebrow pv-eyebrow">路由配置</span><h2>哪些消息发到哪里？</h2></div><select id="scope" aria-label="接收范围">' + opts({ global: '全局配置', car: '仅 ' + d.car.name }, scope) + '</select></div>' +
+    '<div class="rt-sum"><span>共 <b>' + list.length + '</b> 类消息</span><span>默认渠道 <b>' + esc(defaultChannels) + '</b></span><span>亮起标签为实际使用渠道</span></div>' +
+    '<div class="rt-row rt-head"><span>消息类型</span><span>接收渠道</span><span>' + esc(d.car.name) + ' · 发送结果</span></div>' + rows +
+    '<details><summary>全局配置和本车设置同时存在时，按哪个发送？</summary><p>按“本车该类型 → 本车默认 → 全局该类型 → 全局默认”的顺序，使用第一项已设置的规则。明确留空也算已设置。家庭月报汇总所有车辆，只使用全局的家庭月报渠道。</p></details>' +
+    '<div class="tip">本页只展示当前路由结果，修改分配由维护者在配置文件中完成。</div></section></div>';
 }
 function rules() {
   const p = { ...s, ...s.cars?.[id] },
     live = d.mqtt;
-  const enabled = Object.entries(ruleNames)
-    .filter(([k]) => p.alerts?.includes(k))
-    .map(([, n]) => badge(n, 'good'))
-    .join(' ');
+  const enabledCount = Object.entries(ruleNames).filter(([k]) => p.alerts?.includes(k)).length;
+  const alertCards = Object.entries(ruleNames)
+    .map(([k, n]) => {
+      const on = p.alerts?.includes(k);
+      return '<div class="al-card' + (on ? ' on' : ' off') + '"><div><strong>' + esc(n) + '</strong><small>' + (on ? '开启' : '关闭') + '</small></div>' + badge(on ? '已开启' : '未开启', on ? 'good' : '') + '</div>';
+    })
+    .join('');
   const thresholds = [
     ['低电量阈值', p.low != null ? p.low + '%' : '20%'],
     ['停车掉电阈值', (p.drain != null ? p.drain : 5) + ' 个百分点'],
@@ -830,29 +801,24 @@ function rules() {
     ['自定义胎压下限', p.tire != null ? p.tire + ' bar' : '使用车辆自带警告'],
     ['家庭电子围栏', p.home || '家'],
   ];
-  return (
-    '<div class="tip ' +
-    (live.connected ? '' : 'alert') +
-    '">' +
-    (live.connected ? '已连接 MQTT。' : 'MQTT 未连接，实时车窗、车锁和充电中断判断不可用。') +
-    ' 数据超过 15 分钟或车辆离线时暂停判断。每种异常持续期间仅提醒一次。</div>' +
-    box(
-      '已启用提醒 · ' + d.car.name,
-      (enabled ? '<div class="chips">' + enabled + '</div>' : empty('未启用任何车辆提醒')) +
-        '<p>使用消息分配中的“车辆提醒”渠道。车窗与车锁提醒需要确认车内无人。胎压默认只采用车辆发出的警告。</p>',
-    ) +
-    box(
-      '提醒阈值',
-      thresholds.map(([k, v]) => kv(k, v)).join('') +
-        '<div class="tip">阈值只用于说明当前配置，不在面板内修改。</div>',
-    )
-  );
+  return '<div class="al-page"><div class="tip ' + (live.connected ? '' : 'alert') + '"><b>' + (live.connected ? 'MQTT 已连接' : 'MQTT 未连接') + '</b> · ' + (live.connected ? '实时车窗、车锁和充电中断判断可用。' : '实时车窗、车锁和充电中断判断暂不可用。') + ' 数据超过 15 分钟或车辆离线时暂停判断，每种异常持续期间仅提醒一次。</div>' +
+    '<div class="al-summary"><div class="kd-stat"><span>已开启提醒</span><b>' + enabledCount + '<small> / ' + Object.keys(ruleNames).length + '</small></b><small>每种异常持续期间提醒一次</small></div><div class="kd-stat"><span>提醒渠道</span><b class="kd-text">' + esc((s.routes.alert ?? s.routes.default ?? []).join('、') || '未单独设置') + '</b><small>使用消息分配中的“车辆提醒”渠道</small></div></div>' +
+    '<section class="box"><div class="lg-box-head"><h2>提醒项 · ' + esc(d.car.name) + '</h2><span>' + enabledCount + ' 项开启</span></div><div class="al-grid">' + alertCards + '</div><p class="al-note">车窗与车锁提醒需要确认车内无人；胎压默认只采用车辆发出的警告。</p></section>' +
+    '<section class="box"><div class="lg-box-head"><h2>触发阈值</h2><span>只读配置</span></div><div class="al-th-grid">' + thresholds.map(([k, v]) => '<div class="al-th"><span>' + esc(k) + '</span><b>' + esc(v) + '</b></div>').join('') + '</div></section></div>';
 }
 function costs() {
   const p = { ...s, ...s.cars?.[id] };
-  const reports = ['monthly', 'yearly', 'family']
-    .map((k) => badge(kinds[k], s.reports?.includes(k) ? 'good' : ''))
-    .join(' ');
+  const reportDefs = [
+    ['monthly', '月报', '每月 1 日 08:00 汇总上月用车与充电'],
+    ['yearly', '年报', '每年 1 月 1 日 08:00 汇总全年数据'],
+    ['family', '家庭月报', '汇总所有车辆，仅使用全局渠道'],
+  ];
+  const reportCards = reportDefs
+    .map(([k, title, desc]) => {
+      const on = s.reports?.includes(k);
+      return '<div class="rp-plan' + (on ? ' on' : ' off') + '"><div class="between"><strong>' + title + '</strong>' + badge(on ? '已开启' : '未开启', on ? 'good' : '') + '</div><small>' + desc + '</small></div>';
+    })
+    .join('');
   const params = [
     ['车型说明', p.vehicle || '未设置'],
     ['电价（元/kWh）', p.prices?.length ? p.prices.join(', ') : '未设置'],
@@ -864,94 +830,46 @@ function costs() {
     ['工作地点 · 电子围栏', p.work || '未设置'],
   ];
   const tariffs = Object.entries(p.stationTariffs || {});
-  return (
-    box(
-      '自动报告 · 全部车辆',
-      '<div class="chips" style="margin:16px 0">' +
-        reports +
-        '</div><p>月报与家庭汇总每月 1 日 08:00，年报每年 1 月 1 日 08:00。周报在周' +
-        (d.weekly.full ? '一' : '日') +
-        ' ' +
-        d.weekly.time +
-        ' 发送。</p>',
-    ) +
-    box(
-      '费用与车辆参数 · ' + d.car.name,
-      params.map(([k, v]) => kv(k, v)).join('') +
-        (tariffs.length
-          ? kv('站点电价', tariffs.map(([k, v]) => k + ' = ' + v).join('；'))
-          : kv('站点电价', '未设置')),
-    ) +
+  const reasonNames = { manual: '用户主动结束', complete: '正常完成', fault: '设备或供电异常', unknown: '原因未确认' };
+  const enabledPlans = reportDefs.filter(([k]) => s.reports?.includes(k)).length + 1;
+  return '<div class="rp-page"><section class="box"><div class="lg-box-head"><h2>自动报告计划</h2><span>当前已开启 ' + enabledPlans + ' 项</span></div><div class="rp-plans">' + reportCards +
+    '<div class="rp-plan on"><div class="between"><strong>周报</strong>' + badge('已开启', 'good') + '</div><small>每' + (d.weekly.full ? '周一' : '周日') + ' ' + esc(d.weekly.time) + ' 发送 · 补发窗口 ' + d.weekly.catchUpHours + ' 小时</small></div></div></section>' +
+    '<div class="rp-two"><section class="box"><div class="lg-box-head"><h2>车辆与费用参数</h2><span>用于能耗和费用估算</span></div><div class="rp-params">' + params.map(([k, v]) => '<div class="rp-param"><span>' + esc(k) + '</span><b>' + esc(v) + '</b></div>').join('') + '</div>' +
+    '<div class="rp-tariff"><span>站点电价</span><b>' + (tariffs.length ? esc(tariffs.map(([k, v]) => k + ' = ' + v).join('；')) : '未设置') + '</b></div></section>' +
     (d.recentCharges.length
-      ? box(
-          '最近充电 · 订单与估算',
-          d.recentCharges
-            .map((r) => {
-              const bill = p.receipts?.[r.id];
-              const reasonNames = {
-                manual: '用户主动结束',
-                complete: '正常完成',
-                fault: '设备或供电异常',
-                unknown: '原因未确认',
-              };
-              return (
-                '<div class="row"><strong>#' +
-                r.id +
-                ' · ' +
-                esc(r.stamp) +
-                '</strong><small>车端输入 ' +
-                num(r.input, 2) +
-                ' kWh</small></div>' +
-                kv('订单实付', bill?.paid != null ? '¥' + num(bill.paid, 2) : '未录入') +
-                kv('订单计费电量', bill?.kwh != null ? num(bill.kwh, 2) + ' kWh' : '未录入') +
-                (bill?.station ? kv('充电站名称', bill.station) : '') +
-                (bill?.orderId ? kv('订单号', bill.orderId) : '') +
-                kv('结束原因', reasonNames[bill?.reason] || '未填写') +
-                (bill?.kwh && bill?.paid != null
-                  ? kv('订单折合单价', '¥' + num(bill.paid / bill.kwh, 4) + '/kWh')
-                  : '') +
-                (r.cost != null
-                  ? kv('TeslaMate 费用', '¥' + num(r.cost, 2))
-                  : kv(
-                      '备用暂估电价',
-                      p.chargePrices?.[r.id] != null ? '¥' + num(p.chargePrices[r.id], 4) + '/kWh' : '未设置',
-                    ))
-              );
-            })
-            .join(''),
-        )
-      : '') +
-    '<div class="tip">能耗按功率采样估算。充电费用优先使用订单实付，未录入时再读取 TeslaMate 记录。车辆目标优先读取 MQTT，这里的参数只用于估算，不控制车辆。</div>'
-  );
+      ? '<section class="box"><div class="lg-box-head"><h2>最近充电订单</h2><span>' + d.recentCharges.length + ' 笔</span></div>' + d.recentCharges.map((r) => {
+          const bill = p.receipts?.[r.id];
+          const price = bill?.kwh && bill?.paid != null ? bill.paid / bill.kwh : null;
+          return '<div class="rp-charge"><div class="between"><strong>#' + r.id + ' · ' + esc(bill?.station || '充电站未填写') + '</strong><span class="rp-price">' + (bill?.paid != null ? '¥' + num(bill.paid, 2) : '未录入') + '</span></div><small>' + esc(r.stamp) + ' · 车端输入 ' + num(r.input, 2) + ' kWh' + (bill?.kwh != null ? ' · 计费 ' + num(bill.kwh, 3) + ' kWh' : '') + '</small><div class="rp-charge-meta">' +
+            (price ? '<span>折合单价 <b>¥' + num(price, 3) + '/kWh</b></span>' : '') + '<span>结束原因 <b>' + esc(reasonNames[bill?.reason] || '未填写') + '</b></span>' + (r.cost != null ? '<span>TeslaMate 费用 <b>¥' + num(r.cost, 2) + '</b></span>' : '') + '</div></div>';
+        }).join('') + '</section>'
+      : '<section class="box">' + empty('暂无最近充电订单') + '</section>') + '</div>' +
+    '<div class="tip">能耗按功率采样估算。充电费用优先使用订单实付，未录入时再读取 TeslaMate 记录。这里的参数只用于估算，不控制车辆。</div></div>';
 }
 function status() {
   const f = d.mqtt.fields;
   const bool = (k, yes, no) => (f[k] === 'true' ? yes : f[k] === 'false' ? no : '暂无数据');
-  return (
-    '<div class="grid">' +
-    box(
-      '运行状态',
-      kv('版本', 'v' + d.version) +
-        kv('通知轮询', online() ? '正常' : '请检查日志') +
-        kv('最近成功', stamp(d.heartbeat)) +
-        kv('数据库', '已连接') +
-        kv('MQTT', d.mqtt.connected ? '已连接' : d.mqtt.configured ? '未连接' : '未配置') +
-        kv('外部地名查询', d.external ? '开启' : '关闭') +
-        kv('最短行程', d.minTrip + ' km') +
-        '<a target="_blank" rel="noreferrer" href="https://github.com/nowscott/TeslaMateNotifier/releases">查看 GitHub 版本记录 ↗</a>',
-    ) +
-    box(
-      '最近上报 · ' + d.car.name,
-      kv('车辆状态', f.state || d.state || '暂无数据') +
-        kv('车锁', bool('locked', '已锁', '未锁')) +
-        kv('车窗', bool('windows_open', '有开启', '已关闭')) +
-        kv('插枪', bool('plugged_in', '已连接', '未连接')) +
-        kv('充电状态', f.charging_state || '暂无数据') +
-        kv('目标电量', f.charge_limit_soc ? f.charge_limit_soc + '%' : '暂无数据') +
-        kv('上次采样', d.pos?.updatedAt || '暂无记录'),
-    ) +
-    '</div><p>离线或休眠时数据可能滞后，请以车辆实际状态为准。</p>'
-  );
+  const mqtt = d.mqtt.connected ? '已连接' : d.mqtt.configured ? '未连接' : '未配置';
+  const items = [
+    ['通知轮询', online() ? '正常' : '需检查', online()],
+    ['数据库', '已连接', true],
+    ['MQTT 实时连接', mqtt, d.mqtt.connected],
+    ['外部地名查询', d.external ? '开启' : '关闭', d.external],
+    ['最短行程', d.minTrip + ' km', true],
+  ];
+  const car = [
+    ['车辆状态', f.state || d.state || '暂无数据'],
+    ['车锁', bool('locked', '已锁', '未锁')],
+    ['车窗', bool('windows_open', '有开启', '已关闭')],
+    ['插枪', bool('plugged_in', '已连接', '未连接')],
+    ['充电状态', f.charging_state || '暂无数据'],
+    ['目标电量', f.charge_limit_soc ? f.charge_limit_soc + '%' : '暂无数据'],
+    ['上次采样', d.pos?.updatedAt || '暂无记录'],
+    ['总里程', d.pos?.odometer != null ? num(d.pos.odometer, 0) + ' km' : '暂无数据'],
+  ];
+  return '<div class="st-page"><div class="st-top"><div class="st-health"><span class="lg-eyebrow">系统运行</span><h2>' + (online() ? '服务运行正常' : '轮询需要检查') + '</h2><p>最近成功轮询 · ' + esc(stamp(d.heartbeat)) + ' · v' + esc(d.version) + '</p></div><div class="st-tiles">' + items.map(([k, v, ok]) => '<div class="st-tile"><span>' + k + '</span><b>' + esc(v) + '</b><i class="' + (ok ? 'ok' : 'warn') + '"></i></div>').join('') + '</div></div>' +
+    '<section class="box"><div class="lg-box-head"><h2>最近上报 · ' + esc(d.car.name) + '</h2><span>来自 MQTT 实时数据</span></div><div class="st-grid">' + car.map(([k, v]) => '<div class="st-cell"><span>' + esc(k) + '</span><b>' + esc(v) + '</b></div>').join('') + '</div>' +
+    '<div class="st-foot"><p>离线和休眠时数据可能滞后，请以车辆实际状态为准。</p><a target="_blank" rel="noreferrer" href="https://github.com/nowscott/TeslaMateNotifier/releases">查看 GitHub 版本记录 ↗</a></div></section></div>';
 }
 function draw() {
   $('heading').textContent = pages[page];
@@ -989,7 +907,7 @@ function draw() {
     : [
         dashboard,
         preview,
-        () => box('最近 100 条 · 全部车辆', events(d.events)),
+        () => events(d.events),
         channels,
         routes,
         rules,
