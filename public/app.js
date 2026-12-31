@@ -70,6 +70,7 @@ let token = sessionStorage.getItem('session') || '',
   detailTrips = null,
   detailCharges = null,
   ledger = null,
+  ledgerFilter = '全部',
   channel = '',
   style = '',
   scope = 'global',
@@ -387,94 +388,258 @@ function detailChargesView() {
 }
 function ledgerView() {
   if (!ledger) return box('汽车记账', empty('正在加载…'));
+  const rows = ledger.rows || [];
+  if (!rows.length) return box('汽车记账', empty('还没有记账记录'));
   const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' });
   const month = today.slice(0, 7);
   const year = today.slice(0, 4);
-  const sum = (rows) => rows.reduce((n, x) => n + x.amount, 0);
-  const metric = (title, v, u, sub) =>
-    '<div class="box"><p>' +
-    title +
-    '</p><div class="num">' +
-    v +
-    '<small>' +
-    u +
-    '</small></div><small>' +
-    esc(sub) +
-    '</small></div>';
-  const total = sum(ledger.rows);
-  const monthTotal = sum(ledger.rows.filter((x) => x.date.startsWith(month)));
-  const yearTotal = sum(ledger.rows.filter((x) => x.date.startsWith(year)));
+  const sum = (list) => list.reduce((n, x) => n + x.amount, 0);
+  const money = (v, dec = 2) =>
+    '¥' + Number(v).toLocaleString('zh-CN', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+  const plain = (v, dec = 2) =>
+    Number(v).toLocaleString('zh-CN', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+  const total = sum(rows);
+  const monthRows = rows.filter((x) => x.date.startsWith(month));
+  const monthTotal = sum(monthRows);
+  const yearTotal = sum(rows.filter((x) => x.date.startsWith(year)));
+  const dates = rows.map((x) => x.date).sort();
+  const range = dates[0] === dates[dates.length - 1] ? dates[0] : dates[0] + ' 至 ' + dates[dates.length - 1];
   const cats = {};
-  for (const x of ledger.rows) cats[x.category] = (cats[x.category] || 0) + x.amount;
+  for (const x of rows) cats[x.category] = (cats[x.category] || 0) + x.amount;
+  const catList = Object.entries(cats).sort((a, b) => b[1] - a[1]);
+  const catMax = catList[0]?.[1] || 1;
+  const catColors = {
+    购车: '#0f766e',
+    税费: '#0e7490',
+    保险: '#2563eb',
+    延保: '#7c3aed',
+    充电: '#16a34a',
+    保养: '#0891b2',
+    维修: '#dc2626',
+    停车: '#d97706',
+    过路费: '#64748b',
+    配件: '#db2777',
+    洗车美容: '#06b6d4',
+    上牌年检: '#8b5cf6',
+    其他: '#94a3b8',
+  };
+  const colorOf = (c) => catColors[c] || '#64748b';
+  const upfrontCats = ['购车', '税费', '保险', '延保'];
+  const upfront = sum(rows.filter((x) => upfrontCats.includes(x.category)));
+  const daily = total - upfront;
+  const upfrontPct = total ? (upfront / total) * 100 : 0;
+  const dailyPct = total ? (daily / total) * 100 : 0;
+  const topRows = rows
+    .slice()
+    .sort((a, b) => b.amount - a.amount)
+    .slice(0, 5);
+  const maxTop = topRows[0]?.amount || 1;
+  const filters = ['全部', ...catList.map(([k]) => k)];
+  if (!filters.includes(ledgerFilter)) ledgerFilter = '全部';
+  const filtered = ledgerFilter === '全部' ? rows : rows.filter((x) => x.category === ledgerFilter);
+  const byMonth = {};
+  for (const x of filtered.slice().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))) {
+    const ym = x.date.slice(0, 7);
+    (byMonth[ym] ||= []).push(x);
+  }
+  const monthLabel = (ym) => ym.slice(0, 4) + '年' + Number(ym.slice(5, 7)) + '月';
+  const loanCards = (ledger.recurring || [])
+    .map((r) => {
+      const paid = Math.min(r.paidPeriods || 0, r.periods);
+      const done = !r.nextDate;
+      const remaining =
+        (r.periods - paid) * r.amount + (!done && r.finalAmount ? r.finalAmount : 0);
+      const pct = Math.round((paid / r.periods) * 100);
+      const day = Number(r.startDate.slice(8));
+      return (
+        '<section class="box lg-loan">' +
+        '<div class="lg-loan-head"><div><span class="lg-label">定期还款</span><h2>' +
+        esc(r.title) +
+        ' · ' +
+        r.periods +
+        '期</h2><p>每月 ' +
+        day +
+        ' 日还款 · ' +
+        r.startDate +
+        ' 起' +
+        (r.note ? ' · ' + esc(r.note) : '') +
+        '</p></div><div class="lg-next"><span>' +
+        (done ? '还款状态' : '下次还款') +
+        '</span><b>' +
+        (done ? '已全部结清' : esc(r.nextDate)) +
+        '</b></div></div>' +
+        '<div class="lg-loan-grid">' +
+        '<div><span>每期还款</span><b>' +
+        money(r.amount) +
+        '</b></div>' +
+        '<div><span>尾款（第' +
+        r.periods +
+        '期）</span><b>' +
+        (r.finalAmount ? money(r.finalAmount) : '—') +
+        '</b></div>' +
+        '<div><span>待还合计</span><b class="accent">' +
+        money(remaining) +
+        '</b></div></div>' +
+        '<div class="lg-progress"><div class="lg-progress-top"><span>还款进度</span><b>' +
+        paid +
+        ' / ' +
+        r.periods +
+        ' 期</b></div><div class="lg-progress-track"><i style="width:' +
+        pct +
+        '%"></i></div></div></section>'
+      );
+    })
+    .join('');
   return (
-    '<div class="metrics">' +
-    metric('累计支出', num(total, 2), '元', ledger.rows.length + ' 笔') +
-    metric('本月支出', num(monthTotal, 2), '元', month) +
-    metric('今年支出', num(yearTotal, 2), '元', year) +
+    '<div class="ledger">' +
+    '<section class="lg-hero">' +
+    '<div class="lg-hero-main"><span class="lg-eyebrow">累计总支出</span><div class="lg-total"><small>¥</small>' +
+    plain(total) +
+    '</div><div class="lg-hero-meta">' +
+    rows.length +
+    ' 笔账单 · ' +
+    esc(range) +
+    '</div></div>' +
+    '<div class="lg-hero-side">' +
+    '<div class="lg-hero-stat"><span>本月支出</span><b>' +
+    money(monthTotal) +
+    '</b><small>' +
+    month +
+    ' · ' +
+    monthRows.length +
+    ' 笔</small></div>' +
+    '<div class="lg-hero-stat"><span>今年支出</span><b>' +
+    money(yearTotal) +
+    '</b><small>' +
+    year +
+    ' 年</small></div>' +
     '</div>' +
-    ((ledger.recurring || []).length
-      ? box(
-          '定期账单',
-          ledger.recurring
-            .map((r) => {
-              const sub =
-                '每月' +
-                Number(r.startDate.slice(8)) +
-                '日 · ' +
-                r.startDate +
-                ' 起 · 共' +
-                r.periods +
-                '期 · 已记' +
-                r.paidPeriods +
-                '期' +
-                (r.finalAmount ? ' · 尾款 ¥' + num(r.finalAmount, 2) : '') +
-                (r.nextDate ? ' · 下次 ' + r.nextDate : ' · 已全部记完') +
-                (r.note ? ' · ' + r.note : '');
-              return (
-                '<div class="row"><div class="grow"><strong>' +
-                esc(r.title) +
-                '</strong><small>' +
-                esc(sub) +
-                '</small></div><b>¥' +
-                num(r.amount, 2) +
-                '</b>' +
-                '</div>'
-              );
-            })
-            .join(''),
-        )
-      : '') +
-    (Object.keys(cats).length
-      ? box(
-          '分类汇总',
-          Object.entries(cats)
-            .sort((a, b) => b[1] - a[1])
-            .map(([k, v]) => kv(k, '¥' + num(v, 2)))
-            .join(''),
-        )
-      : '') +
-    box(
-      '全部账单 · ' + ledger.rows.length + ' 笔',
-      ledger.rows
-        .slice()
-        .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
-        .map(
-          (x) =>
-            '<div class="row"><div class="grow"><strong>' +
-            esc(x.title) +
-            '</strong><small>' +
-            esc(x.date) +
-            ' · ' +
-            esc(x.category) +
-            (x.note ? ' · ' + esc(x.note) : '') +
-            (x.odometer != null ? ' · ' + num(x.odometer, 0) + ' km' : '') +
-            '</small></div><b>¥' +
-            num(x.amount, 2) +
-            '</b>' +
-            '</div>',
-        )
-        .join('') || empty('还没有记账记录'),
-    )
+    '<div class="lg-structure">' +
+    '<div class="lg-structure-head"><span>购车落地 <b>' +
+    money(upfront) +
+    '</b> · ' +
+    upfrontPct.toFixed(1) +
+    '%</span><span>日常用车 <b>' +
+    money(daily) +
+    '</b> · ' +
+    dailyPct.toFixed(1) +
+    '%</span></div>' +
+    '<div class="lg-structure-bar"><i style="width:' +
+    upfrontPct +
+    '%"></i></div></div>' +
+    '</section>' +
+    loanCards +
+    '<div class="lg-analysis">' +
+    '<section class="box"><div class="lg-box-head"><h2>支出分类</h2><span>共 ' +
+    catList.length +
+    ' 类</span></div><div class="lg-cats">' +
+    catList
+      .map(([k, v]) => {
+        const pct = total ? (v / total) * 100 : 0;
+        return (
+          '<div class="lg-cat"><div class="lg-cat-top"><span><i style="background:' +
+          colorOf(k) +
+          '"></i>' +
+          esc(k) +
+          '</span><b>' +
+          money(v) +
+          '<small>' +
+          pct.toFixed(1) +
+          '%</small></b></div><div class="lg-cat-track"><i style="width:' +
+          ((v / catMax) * 100).toFixed(1) +
+          '%;background:' +
+          colorOf(k) +
+          '"></i></div></div>'
+        );
+      })
+      .join('') +
+    '</div></section>' +
+    '<section class="box"><div class="lg-box-head"><h2>大额支出 TOP 5</h2><span>单笔金额</span></div><div class="lg-top">' +
+    topRows
+      .map(
+        (x, i) =>
+          '<div class="lg-top-row"><span class="lg-rank' +
+          (i === 0 ? ' first' : '') +
+          '">' +
+          (i + 1) +
+          '</span><div class="lg-top-main"><strong>' +
+          esc(x.title) +
+          '</strong><small>' +
+          esc(x.date) +
+          ' · ' +
+          esc(x.category) +
+          '</small></div><div class="lg-top-amount"><b>' +
+          money(x.amount) +
+          '</b><i style="width:' +
+          ((x.amount / maxTop) * 100).toFixed(1) +
+          '%"></i></div></div>',
+      )
+      .join('') +
+    '</div></section>' +
+    '</div>' +
+    '<section class="box lg-bills">' +
+    '<div class="lg-box-head"><h2>全部账单</h2><span>' +
+    filtered.length +
+    ' 笔 · 合计 ' +
+    money(sum(filtered)) +
+    '</span></div>' +
+    '<div class="lg-filters">' +
+    filters
+      .map(
+        (f) =>
+          '<button class="lg-filter' +
+          (ledgerFilter === f ? ' active' : '') +
+          '" data-cmd="ledgerFilter" data-val="' +
+          esc(f) +
+          '">' +
+          esc(f) +
+          '<small>' +
+          (f === '全部' ? rows.length : rows.filter((x) => x.category === f).length) +
+          '</small></button>',
+      )
+      .join('') +
+    '</div>' +
+    (Object.entries(byMonth)
+      .map(([ym, list]) => {
+        const mSum = sum(list);
+        return (
+          '<div class="lg-month"><div class="lg-month-head"><h3>' +
+          monthLabel(ym) +
+          '</h3><span>' +
+          list.length +
+          ' 笔 · ' +
+          money(mSum) +
+          '</span></div>' +
+          list
+            .map(
+              (x) =>
+                '<div class="lg-bill"><div class="lg-date"><b>' +
+                esc(x.date.slice(5)) +
+                '</b><span>' +
+                esc(x.date.slice(0, 4)) +
+                '</span></div><div class="lg-bill-main"><div class="lg-bill-title">' +
+                esc(x.title) +
+                '<span class="lg-tag" style="--tag-color:' +
+                colorOf(x.category) +
+                '">' +
+                esc(x.category) +
+                '</span></div>' +
+                (x.note
+                  ? '<div class="lg-bill-note" title="' + esc(x.note) + '">' + esc(x.note) + '</div>'
+                  : '') +
+                (x.odometer != null
+                  ? '<div class="lg-bill-note">里程 ' + num(x.odometer, 0) + ' km</div>'
+                  : '') +
+                '</div><b class="lg-bill-amount">' +
+                money(x.amount) +
+                '</b></div>',
+            )
+            .join('') +
+          '</div>'
+        );
+      })
+      .join('') || empty('该分类下暂无账单')) +
+    '</section></div>'
   );
 }
 function preview() {
@@ -847,6 +1012,7 @@ async function refresh(next = id) {
   detailTrips = null;
   detailCharges = null;
   ledger = null;
+  ledgerFilter = '全部';
   $('shell').hidden = false;
   $('login').hidden = true;
   sessionStorage.setItem('session', token);
@@ -965,6 +1131,11 @@ document.addEventListener('click', async (e) => {
   const cmd = b.dataset.cmd || b.id,
     v = b.dataset.val;
   try {
+    if (cmd === 'ledgerFilter') {
+      ledgerFilter = v || '全部';
+      draw();
+      return;
+    }
     if (cmd === 'page' || cmd === 'drive') {
       if (dirty && [1, 2].includes(Number(v)) && cmd === 'page') {
         toast('请先保存设置或刷新放弃修改');
