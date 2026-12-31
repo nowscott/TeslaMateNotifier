@@ -392,6 +392,16 @@ function ledgerView() {
   const month = today.slice(0, 7);
   const year = today.slice(0, 4);
   const sum = (rows) => rows.reduce((n, x) => n + x.amount, 0);
+  const metric = (title, v, u, sub) =>
+    '<div class="box"><p>' +
+    title +
+    '</p><div class="num">' +
+    v +
+    '<small>' +
+    u +
+    '</small></div><small>' +
+    esc(sub) +
+    '</small></div>';
   const total = sum(ledger.rows);
   const monthTotal = sum(ledger.rows.filter((x) => x.date.startsWith(month)));
   const yearTotal = sum(ledger.rows.filter((x) => x.date.startsWith(year)));
