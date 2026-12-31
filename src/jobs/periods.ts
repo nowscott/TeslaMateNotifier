@@ -171,8 +171,9 @@ export async function buildPeriod(
     estimates += c.estimates;
     lines.push(
       '🚗 ' + car.name + ' · ' + d.n + ' 次 · ' + d.km.toFixed(1) + ' km · ' + d.minutes + ' 分',
-      `⚡ ${c.n} 次 · ${c.kwh.toFixed(1)} kWh` + feeText(c.n, c.cost, c.costed, c.estimated, c.estimates),
+      `⚡ ${c.n} 次 · 充入 ${c.kwh.toFixed(2)} kWh` + feeText(c.n, c.cost, c.costed, c.estimated, c.estimates),
     );
+    if (c.receipts) lines.push(`订单计费 ${c.billed.toFixed(3)} kWh（${c.receipts} 次）`);
     lines.push(...(await costs(car.id, from, to, d.km, c.cost, c.n, c.costed)));
     const longest = await longestDrive(car.id, from, to);
     if (longest) lines.push('最远行程 ' + longest.distance.toFixed(1) + ' km · ' + longest.startLocal);

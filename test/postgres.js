@@ -59,6 +59,14 @@ try {
   assert.equal((await chargeStats(2, '2026-12-01', '2027-01-01')).estimates, 0);
   assert.match((await buildPeriod('monthly', [list[0]], now)).content, /暂估 ¥5.50/);
   assert.match((await previewLatestCharge(1)).content, /暂估 ¥5.50/);
+  settings.cars[1].receipts = { 1: { paid: 6.25, kwh: 10.5, station: 'Fixture' } };
+  await pool.query('update pg_temp.charging_processes set cost=8 where id=1');
+  const bill = await fees();
+  assert.deepEqual([bill.cost, bill.billed, bill.estimates, bill.costed], [6.25, 10.5, 0, 1]);
+  const details = (await previewLatestCharge(1)).content;
+  assert.match(details, /订单实付 ¥6.25/);
+  assert.doesNotMatch(details, /暂估|¥8.00/);
+  assert.match((await buildPeriod('monthly', [list[0]], now)).content, /订单计费 10.500/);
   console.log('PostgreSQL integration passed');
 } finally {
   await pool.end();

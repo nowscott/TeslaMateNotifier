@@ -43,6 +43,7 @@ export interface Profile {
   routes?: Routes;
   prices?: number[];
   vehicle?: string;
+  receipts?: Record<string, { paid: number; kwh: number; station?: string }>;
   chargePrices?: Record<string, number>;
   target?: number;
   capacity?: number;
@@ -139,6 +140,24 @@ function validate(settings: Settings) {
         ))
     )
       throw Error('单次电价需要有效的充电 ID 和非负价格');
+    if (
+      p.receipts !== undefined &&
+      (id === 'default' ||
+        !p.receipts ||
+        typeof p.receipts !== 'object' ||
+        Array.isArray(p.receipts) ||
+        Object.entries(p.receipts).some(
+          ([key, r]) =>
+            !/^[1-9]\d*$/.test(key) ||
+            !r ||
+            !Number.isFinite(r.paid) ||
+            r.paid < 0 ||
+            !Number.isFinite(r.kwh) ||
+            r.kwh <= 0 ||
+            (r.station !== undefined && (typeof r.station !== 'string' || r.station.length > 100)),
+        ))
+    )
+      throw Error('请同时填写实付金额和大于零的计费电量，或清空整条订单');
     if (p.prices !== undefined && !Array.isArray(p.prices)) throw Error('电价应为数组');
     if (p.prices && (![1, 24].includes(p.prices.length) || !p.prices.every((v) => Number.isFinite(v) && v >= 0)))
       throw Error('prices 需要 1 或 24 个非负电价');

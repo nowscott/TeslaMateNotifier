@@ -33,12 +33,13 @@ export function buildWeeklyMessage(d: WeeklyData): OutgoingMessage {
   lines.push('');
 
   if (ccur.n > 0) {
-    let ch = `**⚡ ${ccur.n} 次充电 · ${f1(ccur.kwh)} kWh**`;
+    let ch = `**⚡ ${ccur.n} 次充电 · 充入 ${f2(ccur.kwh)} kWh**`;
     if (ccur.costed === ccur.n && ccur.cost > 0) {
-      ch += ` · ¥${f2(ccur.cost)}（约 ¥${f2(ccur.cost / Math.max(ccur.kwh, 0.1))}/kWh）`;
+      ch += ` · ¥${f2(ccur.cost)}`;
     } else if (ccur.costed > 0) {
       ch += ` · 已记费用 ¥${f2(ccur.cost)}（部分未记）`;
     }
+    if(ccur.receipts) ch+=` · 订单计费 ${ccur.billed.toFixed(3)} kWh（${ccur.receipts}次）`;
     if (ccur.estimates) ch += ` · 另有 ${ccur.estimates} 次暂估 ¥${f2(ccur.estimated)}`;
     lines.push(ch);
   } else {

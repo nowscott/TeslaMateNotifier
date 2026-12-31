@@ -225,7 +225,12 @@ function dashboard() {
     '<div class="stats">' +
     metric('本月行驶', num(m.km), 'km', m.n + ' 次行程') +
     metric('本月驾驶', num(m.minutes / 60), '小时', m.minutes + ' 分钟') +
-    metric('本月充电', num(c.kwh), 'kWh', c.n + ' 次充电') +
+    metric(
+      '本月充入电池',
+      num(c.kwh, 2),
+      'kWh',
+      c.receipts ? c.receipts + ' 笔订单计费 ' + num(c.billed, 3) + ' kWh' : c.n + ' 次充电',
+    ) +
     metric(
       c.estimates ? '充电费用（含暂估）' : '已记充电费用',
       c.costed || c.estimates ? num(c.cost + c.estimated, 2) : '—',
@@ -568,26 +573,40 @@ function costs() {
     ) +
     (d.recentCharges.length
       ? box(
-          '最近充电 · 单次暂估',
-          '<p>只适用于对应记录，不影响其他充电和行程。若 TeslaMate 已有费用，将优先使用实记金额。</p><div class="formgrid">' +
+          '最近充电 · 订单与估算',
+          '<p>实付金额和计费电量一起填写，优先于 TeslaMate 记录和暂估单价。只在本服务保存，不改原始数据。</p>' +
             d.recentCharges
               .map((r) => {
-                const label = '#' + r.id + ' · ' + r.stamp + ' · 输入 ' + num(r.input, 2) + ' kWh';
-                return r.cost != null || !(r.input > 0)
-                  ? kv(label, r.cost != null ? '已记 ¥' + num(r.cost, 2) : '缺少输入电量')
-                  : field(
-                      label + ' · 单价（元/kWh）',
-                      'chargePrice:' + r.id,
-                      p.chargePrices?.[r.id],
-                      '留空不估算',
-                      'number',
-                    );
+                const bill = p.receipts?.[r.id];
+                return (
+                  '<div class="row"><strong>#' +
+                  r.id +
+                  ' · ' +
+                  esc(r.stamp) +
+                  '</strong><small>车端输入 ' +
+                  num(r.input, 2) +
+                  ' kWh</small></div>' +
+                  '<div class="formgrid">' +
+                  field('订单实付（元）', 'paid:' + r.id, bill?.paid, '未录入', 'number') +
+                  field('订单计费电量（kWh）', 'kwh:' + r.id, bill?.kwh, '未录入', 'number') +
+                  field('充电站名称', 'station:' + r.id, bill?.station, '选填') +
+                  (r.cost != null
+                    ? kv('TeslaMate 费用', '¥' + num(r.cost, 2))
+                    : field(
+                        '备用暂估单价（元/kWh）',
+                        'chargePrice:' + r.id,
+                        p.chargePrices?.[r.id],
+                        '无账单时才使用',
+                        'number',
+                      )) +
+                  '</div>' +
+                  (bill?.kwh ? '<p>订单折合单价 ¥' + num(bill.paid / bill.kwh, 4) + '/kWh</p>' : '')
+                );
               })
-              .join('') +
-            '</div>',
+              .join(''),
         )
       : '') +
-    '<div class="tip">能耗按功率采样估算。充电费用优先使用 TeslaMate 记录。车辆目标优先读取 MQTT，这里的参数只用于估算，不控制车辆。</div>'
+    '<div class="tip">能耗按功率采样估算。充电费用优先使用订单实付，未录入时再读取 TeslaMate 记录。车辆目标优先读取 MQTT，这里的参数只用于估算，不控制车辆。</div>'
   );
 }
 function status() {
@@ -689,6 +708,12 @@ $c.addEventListener('input', (e) => {
   if (type === 'alert') {
     const p = profile();
     p.alerts = toggle(p.alerts ?? s.alerts, k, el.checked);
+  } else if (['paid', 'kwh', 'station'].includes(type)) {
+    const receipts = (profile().receipts ??= {});
+    const bill = (receipts[k] ??= {});
+    if (el.value === '') delete bill[type];
+    else bill[type] = type === 'station' ? el.value : Number(el.value);
+    if (!Object.keys(bill).length) delete receipts[k];
   } else if (type === 'chargePrice') {
     const prices = (profile().chargePrices ??= {});
     if (el.value === '') delete prices[k];

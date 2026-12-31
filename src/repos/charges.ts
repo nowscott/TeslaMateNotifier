@@ -1,3 +1,4 @@
+import { profile } from '../delivery.js';
 import { query, queryOne } from '../db.js';
 
 export interface ChargeRow {
@@ -57,7 +58,13 @@ export async function maxEndedChargeId(carId: number): Promise<number> {
 }
 
 export async function fetchCharge(chargeId: number, carId: number): Promise<ChargeRow | null> {
-  return queryOne<ChargeRow>(CHARGE_SQL, [chargeId, carId]);
+  const row = await queryOne<ChargeRow>(CHARGE_SQL, [chargeId, carId]);
+  const receipt = profile(carId).receipts?.[chargeId];
+  if (row?.ended && receipt) {
+    row.cost = ''; // 订单实付在充电详情中展示，避免同时显示两笔费用
+    if (receipt.station) row.geofenceName = receipt.station;
+  }
+  return row;
 }
 
 /** 还在充电中（未结束）、ID > afterId 的记录 */

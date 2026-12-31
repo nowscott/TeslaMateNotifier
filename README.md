@@ -15,16 +15,16 @@
 从 [Releases](https://github.com/nowscott/TeslaMateNotifier/releases) 获取对应版本的 Compose 文件、环境示例和镜像。无需本地编译。Linux AMD64 和 ARM64 均可用。将下文 Compose 配置中的 `build: .` 替换成以下镜像配置。
 
 ```yaml
-    image: ghcr.io/nowscott/teslamatenotifier:2.0.3
+    image: ghcr.io/nowscott/teslamatenotifier:2.0.4
 ```
 
 若 GHCR 提示需要登录，可以直接从公开 Release 加载对应架构。将 Compose 中的镜像名改为带架构后缀的完整名称，跳过 `docker compose build`。
 
 ```sh
 # ARM64 将两个 amd64 换成 arm64
-curl -fL https://github.com/nowscott/TeslaMateNotifier/releases/download/v2.0.3/TeslaMateNotifier-amd64.tar.gz -o image.tar.gz
+curl -fL https://github.com/nowscott/TeslaMateNotifier/releases/download/v2.0.4/TeslaMateNotifier-amd64.tar.gz -o image.tar.gz
 docker load -i image.tar.gz
-# image: ghcr.io/nowscott/teslamatenotifier:2.0.3-amd64
+# image: ghcr.io/nowscott/teslamatenotifier:2.0.4-amd64
 ```
 
 ## Docker Compose 部署
@@ -142,7 +142,7 @@ Telegram 使用转义 HTML，Bark 以设备分组推送，企业微信与钉钉�
 
 - `reports` 默认空。月报及家庭月报每月 1 日北京时间 08:00 发送上月，年报在 1 月 1 日 08:00 发送上年。使用周报同一补发时长。手动预览不依赖自动开关。
 - 行驶净能量由位置功率采样梯形积分，计入回收，跳过超过 60 秒的间隔。有效采样不足记录时长 80% 时不计该段能耗。显示覆盖里程，估算不含停车耗电。达成率为实驶距离除以表显续航减少量。
-- `prices` 填 1 个固定电价或按北京时间 0 至 23 点顺序填 24 个电价（元/kWh）。行驶成本采用出发小时电价，充电完成通知优先采用数据库已记费用，缺失时按各采样时段充入增量分摊输入电量估算。报表已记费用仅汇总数据库记录。在费用与报表中，可对最近 10 条充电单独填入暂估单价。单车配置中的 `chargePrices` 按充电 ID 指定单价，仅乘以本次电网输入量，不用于其他充电或行程。已有费用（含零元）优先，暂估与实记分列。油车对比使用 `fuelPer100`（升/百公里）与 `fuelPrice`（元/升）。这些参数也可在顶层统一设置。
+- `prices` 填 1 个固定电价或按北京时间 0 至 23 点顺序填 24 个电价（元/kWh）。行驶成本采用出发小时电价，在费用与报表中，可为最近 10 条充电填写订单实付、计费电量和站名。单车配置的 `receipts` 按充电 ID 记录 `paid`（元）、`kwh`（度）和可选 `station`。只保存在本服务，不回写 TeslaMate。每笔按订单实付、数据库费用、单次暂估的顺序取值，均缺失时充电完成通知可按分时电价估算。订单计费电量、车端估算输入量和电池充入量分开显示。单车配置中的 `chargePrices` 按充电 ID 指定单价，仅乘以本次电网输入量，不用于其他充电或行程。已有费用（含零元）优先，暂估与实记分列。油车对比使用 `fuelPer100`（升/百公里）与 `fuelPrice`（元/升）。这些参数也可在顶层统一设置。
 - 充电目标取配置的百分比 `target`，不控制车辆。预计完成时间需要有效充电功率及可用容量 `capacity`（kWh）或足够的电量增量。功率曲线按采样顺序分组。通勤按起终点电子围栏名匹配，同路线按同方向的围栏或地址 ID 匹配。
 - 月年报按到达地统计常去地点和城市，足迹为终点相对位置，不包含底图。年报用电量至少 50% 的样本按月取折算满电额定续航中位数，受温度等因素影响，仅作趋势参考，无法测得真实电池健康度。
 - Docker 健康检查读取最近一次成功轮询的时间。连续异常请查看日志。地名缓存写入时保留最近插入的 2000 项。

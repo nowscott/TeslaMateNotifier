@@ -296,7 +296,7 @@ export async function buildChargeEndHtmlMessage(r: ChargeRow): Promise<OutgoingM
 
   const avgPower = mins > 0 && added > 0 ? added / (mins / 60) : 0;
   const cells: string[] = [
-    metricCell('充入', f1(added), 'kWh', avgPower > 0 ? `平均 ${f0(avgPower)} kW` : ''),
+    metricCell('充入', f2(added), 'kWh', avgPower > 0 ? `平均 ${f0(avgPower)} kW` : ''),
     metricCell('用时', fmtDur(mins)),
   ];
   if (peak > 0) cells.push(metricCell('峰值功率', f0(peak), 'kW'));
@@ -310,7 +310,7 @@ export async function buildChargeEndHtmlMessage(r: ChargeRow): Promise<OutgoingM
     );
   }
   if (r.energyUsed > added && added > 0) {
-    rows.push(kv('🔌 电网消耗', `${f1(r.energyUsed)} kWh`));
+    rows.push(kv('🔌 车端记录输入', `${f2(r.energyUsed)} kWh`));
   }
   if (r.cost) {
     const c = Number(r.cost);
@@ -402,12 +402,13 @@ export function buildWeeklyHtmlMessage(d: WeeklyData): OutgoingMessage {
     } else if (ccur.costed > 0) {
       chargeSub += ` · 已记 ¥${f2(ccur.cost)}`;
     }
+    if(ccur.receipts) chargeSub+=` · 订单计费 ${ccur.billed.toFixed(3)} kWh（${ccur.receipts}次）`;
     if (ccur.estimates) chargeSub += ` · 暂估 ¥${f2(ccur.estimated)}`;
   }
   parts.push(
     `<table style="width:100%;border-collapse:collapse;margin:10px 0 0;table-layout:fixed;"><tr>` +
       `<td style="width:50%;padding:0 3px 0 0;vertical-align:top;">${bigStatCard('🚗 里程', f0(cur.km), 'km', driveSub, 'rgba(37,99,235,0.14)')}</td>` +
-      `<td style="width:50%;padding:0 0 0 3px;vertical-align:top;">${bigStatCard('⚡ 充电', f1(ccur.kwh), 'kWh', chargeSub, 'rgba(34,197,94,0.14)')}</td>` +
+      `<td style="width:50%;padding:0 0 0 3px;vertical-align:top;">${bigStatCard('⚡ 充入', f2(ccur.kwh), 'kWh', chargeSub, 'rgba(34,197,94,0.14)')}</td>` +
       `</tr></table>`,
   );
 

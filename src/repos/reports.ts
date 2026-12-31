@@ -18,6 +18,8 @@ export interface ChargeStats {
   kwh: number;
   cost: number;
   costed: number;
+  billed: number;
+  receipts: number;
   estimated: number;
   estimates: number;
 }
@@ -53,18 +55,23 @@ export async function driveStats(carId: number, startUtc: string, endUtc: string
 }
 
 export async function chargeStats(carId: number, startUtc: string, endUtc: string): Promise<ChargeStats> {
+  const p = profile(carId);
   const row = await queryOne<ChargeStats>(
-    `select count(*)::int as n,
+    `with sessions as (
+       select id,charge_energy_used,charge_energy_added,
+       coalesce(($5::jsonb -> id::text ->> 'paid')::numeric,cost) as cost,
+       ($5::jsonb -> id::text ->> 'kwh')::numeric as billed
+       from charging_processes where car_id=$1 and start_date >= $2 and start_date < $3
+     ) select count(*)::int as n,coalesce(sum(billed),0)::float8 as billed,count(billed)::int as receipts,
             coalesce(sum(round((charge_energy_used * ($4::jsonb ->> id::text)::numeric)::numeric,2)) filter(where cost is null and charge_energy_used>0),0)::float8 as estimated,
             (count(*) filter(where cost is null and charge_energy_used>0 and ($4::jsonb ->> id::text) is not null))::int as estimates,
             coalesce(sum(charge_energy_added), 0)::float8 as kwh,
             coalesce(sum(coalesce(cost, 0)), 0)::float8 as cost,
             (count(*) filter (where cost is not null))::int as costed
-     from charging_processes
-     where car_id = $1 and start_date >= $2 and start_date < $3`,
-    [carId, startUtc, endUtc, JSON.stringify(profile(carId).chargePrices ?? {})],
+     from sessions`,
+    [carId, startUtc, endUtc, JSON.stringify(p.chargePrices ?? {}), JSON.stringify(p.receipts ?? {})],
   );
-  return row ?? { n: 0, kwh: 0, cost: 0, costed: 0, estimated: 0, estimates: 0 };
+  return row ?? { n: 0, kwh: 0, cost: 0, costed: 0, billed: 0, receipts: 0, estimated: 0, estimates: 0 };
 }
 
 export async function longestDrive(carId: number, startUtc: string, endUtc: string): Promise<LongestDrive | null> {

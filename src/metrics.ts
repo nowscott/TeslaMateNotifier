@@ -104,8 +104,13 @@ export function chargeMetrics(r: ChargeRow, samples: Sample[], p: Profile) {
         `损耗 ${(r.energyUsed - r.energyAdded).toFixed(2)} kWh · 效率 ${((100 * r.energyAdded) / r.energyUsed).toFixed(1)}%`,
       );
   }
+  const receipt = p.receipts?.[r.id];
+  if (receipt)
+    lines.push(
+      `订单实付 ¥${receipt.paid.toFixed(2)} · 计费 ${receipt.kwh.toFixed(3)} kWh · 均价 ¥${(receipt.paid / receipt.kwh).toFixed(4)}/kWh`,
+    );
   const single = p.chargePrices?.[r.id];
-  if (single !== undefined && !r.cost && r.energyUsed > 0)
+  if (single !== undefined && !receipt && !r.cost && r.energyUsed > 0)
     lines.push(
       `单次暂估 ¥${(r.energyUsed * single).toFixed(2)}（输入 ${r.energyUsed.toFixed(2)} kWh × ¥${single}/kWh）`,
     );
@@ -119,7 +124,7 @@ export function chargeMetrics(r: ChargeRow, samples: Sample[], p: Profile) {
       bars.push('▁▂▃▄▅▆▇█'[Math.min(7, Math.round((mean * 7) / peak))]);
     }
     lines.push('功率趋势 ' + bars.join(''));
-    if (single === undefined && p.prices && !r.cost && r.energyUsed > 0) {
+    if (single === undefined && p.prices && !receipt && !r.cost && r.energyUsed > 0) {
       let sum = 0,
         cost = 0;
       const baseline = Math.max(0, samples[samples.length - 1].added - r.energyAdded);
