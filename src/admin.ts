@@ -28,7 +28,16 @@ import { buildPeriod } from './jobs/periods.js';
 import { cstDateKey, utcNaive } from './time.js';
 import type { OutgoingMessage } from './messages/types.js';
 import { importOrder, previewOrder, InputError as OrderInputError } from './receipts.js';
-import { addExpense, deleteExpense, listExpenses, updateExpense, LedgerError } from './ledger.js';
+import {
+  addExpense,
+  addRecurring,
+  deleteExpense,
+  deleteRecurring,
+  listExpenses,
+  listRecurringInfo,
+  updateExpense,
+  LedgerError,
+} from './ledger.js';
 
 const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 class InputError extends Error {}
@@ -302,7 +311,21 @@ export function startAdmin() {
         if (!Number.isSafeInteger(id) || id < 1) throw new InputError('请选择车辆');
         result = await chargesPage(id);
       } else if (path === '/api/ledger') {
-        result = { rows: listExpenses() };
+        result = { rows: listExpenses(), recurring: listRecurringInfo() };
+      } else if (path === '/api/recurring/add') {
+        try {
+          result = addRecurring(data.rule);
+        } catch (e) {
+          if (e instanceof LedgerError) throw new InputError(e.message);
+          throw e;
+        }
+      } else if (path === '/api/recurring/delete') {
+        try {
+          result = deleteRecurring(data.id);
+        } catch (e) {
+          if (e instanceof LedgerError) throw new InputError(e.message);
+          throw e;
+        }
       } else if (path === '/api/ledger/add') {
         try {
           result = await addExpense(data.record);

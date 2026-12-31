@@ -426,6 +426,39 @@ function ledgerView() {
         '<label class="field"><span>备注</span><input id="lgNote" type="text" placeholder="选填"></label>' +
         '</div><button class="primary" data-cmd="ledgerAdd">记一笔</button>',
     ) +
+    ((ledger.recurring || []).length
+      ? box(
+          '定期账单',
+          ledger.recurring
+            .map((r) => {
+              const sub =
+                '每月' +
+                Number(r.startDate.slice(8)) +
+                '日 · ' +
+                r.startDate +
+                ' 起 · 共' +
+                r.periods +
+                '期 · 已记' +
+                r.paidPeriods +
+                '期' +
+                (r.finalAmount ? ' · 尾款 ¥' + num(r.finalAmount, 2) : '') +
+                (r.nextDate ? ' · 下次 ' + r.nextDate : ' · 已全部记完') +
+                (r.note ? ' · ' + r.note : '');
+              return (
+                '<div class="row"><div class="grow"><strong>' +
+                esc(r.title) +
+                '</strong><small>' +
+                esc(sub) +
+                '</small></div><b>¥' +
+                num(r.amount, 2) +
+                '</b>' +
+                link('删除', 'recurringDelete', r.id) +
+                '</div>'
+              );
+            })
+            .join(''),
+        )
+      : '') +
     (Object.keys(cats).length
       ? box(
           '分类汇总',
@@ -1039,6 +1072,12 @@ document.addEventListener('click', async (e) => {
       await api('ledger/add', { record });
       ledger = await api('ledger');
       toast('已记入一笔');
+      draw();
+    }
+    if (cmd === 'recurringDelete') {
+      if (!(await ask('删除这个定期账单？', '已记入的账单会保留，之后不再自动记账'))) return;
+      await api('recurring/delete', { id: v });
+      ledger = await api('ledger');
       draw();
     }
     if (cmd === 'ledgerDelete') {

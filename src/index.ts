@@ -22,8 +22,14 @@ import { checkTokens, deliver, reports, recipients, profile } from './delivery.j
 import { cars } from './repos/reports.js';
 import { buildPeriod, runPeriod } from './jobs/periods.js';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { materializeRecurring } from './ledger.js';
 
 async function tick(): Promise<boolean> {
+  try {
+    materializeRecurring();
+  } catch (e) {
+    logger.error('定期记账', (e as Error).message);
+  }
   const list = await cars();
   let ok = true;
   for (const car of list) {
