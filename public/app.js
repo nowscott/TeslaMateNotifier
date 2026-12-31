@@ -7,7 +7,7 @@ const esc = (v) =>
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;');
-const pages = ['用车概览', '消息预览', '推送记录', '推送渠道', '消息分配', '车辆提醒', '费用与报表', '系统状态'];
+const pages = ['用车概览', '消息预览', '推送记录', '推送渠道', '消息分配', '车辆提醒', '费用与报表', '系统状态', '全部里程', '全部充电'];
 const paths = [
   'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   'M2 12Q12 -2 22 12Q12 26 2 12 M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0',
@@ -17,6 +17,8 @@ const paths = [
   'M4 17h16l-2-4V9a6 6 0 0 0-12 0v4z M10 21h4',
   'M4 3h16v18H4z M8 8h8 M8 12h8 M8 16h4',
   'M2 12h5l3-8 4 16 3-8h5',
+  'M4 19V5h16v14 M8 9h8 M8 13h8 M8 17h5',
+  'M13 2L4 14h7l-1 8 9-12h-7z',
 ];
 const icon = (i) =>
   '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="' +
@@ -64,6 +66,8 @@ let token = sessionStorage.getItem('session') || '',
   toastTimer,
   kind = 'trip',
   drive = 0,
+  detailTrips = null,
+  detailCharges = null,
   channel = '',
   style = '',
   scope = 'global',
@@ -297,6 +301,87 @@ function dashboard() {
     link('查看推送记录', 'page', 2) +
     link('管理推送渠道', 'page', 3) +
     '</div></section></div>'
+  );
+}
+function detailTripsView() {
+  if (!detailTrips) return box('全部里程', empty('正在加载…'));
+  return (
+    box(
+      '常用地点 · 按历史行程起点和终点出现次数',
+      detailTrips.places.length
+        ? detailTrips.places
+            .map(
+              (p) =>
+                '<div class="row"><div class="grow"><strong>' +
+                esc(p.name) +
+                '</strong><small>' +
+                num(p.lat, 5) +
+                ', ' +
+                num(p.lon, 5) +
+                '</small></div><b>' +
+                p.n +
+                ' 次</b></div>',
+            )
+            .join('')
+        : empty('暂无地点'),
+    ) +
+    box(
+      '全部里程 · ' +
+        detailTrips.rows.length +
+        ' 条',
+      detailTrips.rows
+        .map(
+          (x) =>
+            '<div class="row"><span class="circle">' +
+            icon(3) +
+            '</span><div class="grow"><strong>' +
+            esc(x.from) +
+            ' → ' +
+            esc(x.to) +
+            '</strong><small>' +
+            esc(x.stamp) +
+            ' – ' +
+            esc(x.endTime) +
+            '</small></div><b>' +
+            num(x.km) +
+            ' km</b><small>' +
+            x.minutes +
+            ' 分</small>' +
+            link('预览', 'drive', x.id) +
+            '</div>',
+        )
+        .join('') || empty('暂无行程'),
+    )
+  );
+}
+function detailChargesView() {
+  if (!detailCharges) return box('全部充电', empty('正在加载…'));
+  return box(
+    '全部充电 · ' +
+      detailCharges.rows.length +
+      ' 条',
+    detailCharges.rows
+      .map((x) => {
+        const money = x.paid !== undefined ? '实付 ¥' + num(x.paid, 2) : x.cost != null ? '¥' + num(x.cost, 2) : '';
+        const kwh = x.billedKwh !== undefined ? '计费 ' + num(x.billedKwh, 3) : '输入 ' + num(x.input, 2);
+        return (
+          '<div class="row"><span class="circle">' +
+          icon(9) +
+          '</span><div class="grow"><strong>' +
+          esc(x.station) +
+          '</strong><small>' +
+          esc(x.stamp) +
+          (x.endTime ? ' – ' + esc(x.endTime) : '') +
+          ' · ' +
+          kwh +
+          ' kWh · ' +
+          x.minutes +
+          ' 分</small></div>' +
+          (money ? '<b>' + money + '</b>' : '') +
+          '</div>'
+        );
+      })
+      .join('') || empty('暂无充电记录'),
   );
 }
 function preview() {
@@ -661,6 +746,8 @@ function draw() {
     'ALERTS',
     'REPORTS',
     'SYSTEM',
+    'TRIPS',
+    'CHARGES',
   ][page];
   $('nav').innerHTML = pages
     .map(
@@ -689,6 +776,8 @@ function draw() {
         rules,
         costs,
         status,
+        detailTripsView,
+        detailChargesView,
       ][page]();
   if (page === 1 && d.car) showPreview();
   $('nav').querySelector('.selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -700,6 +789,8 @@ async function refresh(next = id) {
   id = d.car?.id || 0;
   mark(false);
   drive = d.recent?.[0]?.id || 0;
+  detailTrips = null;
+  detailCharges = null;
   $('shell').hidden = false;
   $('login').hidden = true;
   sessionStorage.setItem('session', token);
@@ -828,7 +919,11 @@ document.addEventListener('click', async (e) => {
         kind = 'trip';
         drive = Number(v);
         page = 1;
-      } else page = Number(v);
+      } else {
+        page = Number(v);
+        if (page === 8) detailTrips = await api('trips', { id });
+        if (page === 9) detailCharges = await api('charges', { id });
+      }
       draw();
       window.scrollTo(0, 0);
     }

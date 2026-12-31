@@ -9,6 +9,7 @@ import {
   dispatch,
   drivers,
   kinds,
+  profile,
   publicSettings,
   recipients,
   saveSettings,
@@ -98,6 +99,88 @@ async function dashboard(id: number) {
     state: state[0]?.status,
     mqtt: telemetry(car.id),
     daily: days.map((d) => ({ d, km: daily.find((x) => x.d === d)?.km ?? 0 })),
+  };
+}
+async function tripsPage(carId: number) {
+  const rows = await query<{
+    id: number;
+    stamp: string;
+    endTime: string;
+    km: number;
+    minutes: number;
+    from: string;
+    to: string;
+    fromRaw: string;
+    toRaw: string;
+  }>(
+    `select d.id,
+      to_char(d.start_date+interval '8 hours','YYYY-MM-DD HH24:MI') as stamp,
+      to_char(d.end_date+interval '8 hours','HH24:MI') as "endTime",
+      d.distance::float8 km, coalesce(d.duration_min,0)::float8 minutes,
+      coalesce(nullif(gs.name,''), nullif(split_part(sa.display_name, ',', 1),''), '未知地点') as "from",
+      coalesce(nullif(ge.name,''), nullif(split_part(ea.display_name, ',', 1),''), '未知地点') as "to",
+      coalesce(nullif(gs.name,''), nullif(sa.display_name,''), '未知地点') as "fromRaw",
+      coalesce(nullif(ge.name,''), nullif(ea.display_name,''), '未知地点') as "toRaw"
+    from drives d
+    left join geofences gs on gs.id=d.start_geofence_id
+    left join addresses sa on sa.id=d.start_address_id
+    left join geofences ge on ge.id=d.end_geofence_id
+    left join addresses ea on ea.id=d.end_address_id
+    where d.car_id=$1 and d.end_date is not null order by d.id desc limit 500`,
+    [carId],
+  );
+  const places = await query<{ name: string; n: number; lat: number; lon: number }>(
+    `select p.name, count(*)::int n, avg(p.lat)::float8 lat, avg(p.lon)::float8 lon from (
+      select coalesce(nullif(gs.name,''), nullif(sa.display_name,''), '未知地点') name,
+        coalesce(gs.latitude, sp.latitude) lat, coalesce(gs.longitude, sp.longitude) lon
+      from drives d
+      left join geofences gs on gs.id=d.start_geofence_id left join addresses sa on sa.id=d.start_address_id
+      left join positions sp on sp.id=d.start_position_id
+      where d.car_id=$1 and d.end_date is not null
+      union all
+      select coalesce(nullif(ge.name,''), nullif(ea.display_name,''), '未知地点'),
+        coalesce(ge.latitude, ep.latitude), coalesce(ge.longitude, ep.longitude)
+      from drives d
+      left join geofences ge on ge.id=d.end_geofence_id left join addresses ea on ea.id=d.end_address_id
+      left join positions ep on ep.id=d.end_position_id
+      where d.car_id=$1 and d.end_date is not null
+    ) p group by p.name order by n desc, p.name limit 40`,
+    [carId],
+  );
+  return { rows, places };
+}
+async function chargesPage(carId: number) {
+  const rows = await query<{
+    id: number;
+    stamp: string;
+    endTime: string;
+    station: string;
+    input: number;
+    added: number;
+    cost: number | null;
+    minutes: number;
+  }>(
+    `select cp.id,
+      to_char(cp.start_date+interval '8 hours','YYYY-MM-DD HH24:MI') as stamp,
+      coalesce(to_char(cp.end_date+interval '8 hours','HH24:MI'),'') as "endTime",
+      coalesce(nullif(g.name,''), nullif(split_part(a.display_name, ',', 1),''), '未知地点') station,
+      coalesce(cp.charge_energy_used,0)::float8 input,
+      coalesce(cp.charge_energy_added,0)::float8 added,
+      cp.cost::float8 cost, coalesce(cp.duration_min,0)::float8 minutes
+    from charging_processes cp
+    left join addresses a on a.id=cp.address_id
+    left join geofences g on g.id=cp.geofence_id
+    where cp.car_id=$1 and cp.end_date is not null order by cp.id desc limit 500`,
+    [carId],
+  );
+  const receipts = profile(carId).receipts ?? {};
+  return {
+    rows: rows.map((r) => {
+      const b = receipts[r.id];
+      return b
+        ? { ...r, paid: b.paid, billedKwh: b.kwh, station: b.station || r.station }
+        : r;
+    }),
   };
 }
 async function preview(id: number, kind: Kind, drive: number) {
@@ -211,7 +294,13 @@ export function startAdmin() {
       if (!expected) throw new InputError('未配置管理令牌');
       const id = Number(data.id);
       if (path === '/api/status') result = await dashboard(id);
-      else if (path === '/api/save') {
+      else if (path === '/api/trips') {
+        if (!Number.isSafeInteger(id) || id < 1) throw new InputError('请选择车辆');
+        result = await tripsPage(id);
+      } else if (path === '/api/charges') {
+        if (!Number.isSafeInteger(id) || id < 1) throw new InputError('请选择车辆');
+        result = await chargesPage(id);
+      } else if (path === '/api/save') {
         try {
           saveSettings(data.settings);
         } catch (e) {
