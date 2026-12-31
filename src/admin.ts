@@ -69,8 +69,15 @@ async function dashboard(id: number) {
       [car.id, utcNaive(new Date(days[0] + 'T00:00:00+08:00'))],
     ),
     query(
-      `select id, to_char(start_date+interval '8 hours','MM/DD HH24:MI') as stamp, distance::float8 km,duration_min as minutes
-    from drives where car_id=$1 and end_date is not null order by id desc limit 20`,
+      `select d.id, to_char(d.start_date+interval '8 hours','MM/DD HH24:MI') as stamp, d.distance::float8 km,d.duration_min as minutes,
+      coalesce(nullif(gs.name,''), nullif(split_part(sa.display_name, ',', 1),''), '未知地点') as "from",
+      coalesce(nullif(ge.name,''), nullif(split_part(ea.display_name, ',', 1),''), '未知地点') as "to"
+    from drives d
+    left join geofences gs on gs.id=d.start_geofence_id
+    left join addresses sa on sa.id=d.start_address_id
+    left join geofences ge on ge.id=d.end_geofence_id
+    left join addresses ea on ea.id=d.end_address_id
+    where d.car_id=$1 and d.end_date is not null order by d.id desc limit 20`,
       [car.id],
     ),
     query(`select state::text as status from states where car_id=$1 order by id desc limit 1`, [car.id]),

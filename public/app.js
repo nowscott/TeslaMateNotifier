@@ -272,9 +272,11 @@ function dashboard() {
             '<div class="row"><span class="circle">' +
             icon(3) +
             '</span><div class="grow"><strong>' +
+            esc(x.from || '未知地点') +
+            ' → ' +
+            esc(x.to || '未知地点') +
+            '</strong><small>' +
             esc(x.stamp) +
-            '</strong><small>行程 #' +
-            x.id +
             '</small></div><b>' +
             num(x.km) +
             ' km</b><small>' +
