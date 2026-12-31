@@ -138,11 +138,31 @@ Telegram 使用转义 HTML，Bark 以设备分组推送，企业微信与钉钉�
 
 各服务的长度限制、关键词和访问策略仍适用。推送失败按 1、2、4、8、15 分钟退避，最长间隔 15 分钟。已成功渠道的记录写盘后，重试只发给未成功渠道。通知过期或充电已结束时不追发旧的开始提醒。单渠道持续失败会延迟该车同类后续消息。
 
+### 充电订单导入接口
+
+充电截图可由外部工具（如豆包）识别成结构化订单后调用接口入账。接口使用独立导入令牌，不需要管理面板令牌，也不能用导入令牌访问其他面板接口。生成令牌：`openssl rand -hex 32 > .import-token`，并在 Compose 的 notifier 服务中增加 `IMPORT_TOKEN_FILE: /run/import-token` 及只读挂载 `- ./.import-token:/run/import-token:ro`。
+
+默认只预览匹配结果，确认后才写入 `panel.json`：
+
+```sh
+# 1. 预览：按 carId 与结束时间 ±5 分钟内匹配 TeslaMate 充电记录，并核对电量
+curl -sS -H "Authorization: Bearer $(cat .import-token)" -H 'Content-Type: application/json' \
+  -d '{"order":{"carId":1,"endedAt":"2026-12-31T19:30:00+08:00","paid":38.5,"kwh":52.3,"station":"某某充电站","orderId":"A123","reason":"complete"}}' \
+  http://127.0.0.1:8787/api/import/preview
+
+# 2. 确认入账：confirmChargeId 取预览结果中的 chargeId
+curl -sS -H "Authorization: Bearer $(cat .import-token)" -H 'Content-Type: application/json' \
+  -d '{"order":{"carId":1,"endedAt":"2026-12-31T19:30:00+08:00","paid":38.5,"kwh":52.3,"station":"某某充电站","orderId":"A123","reason":"complete"},"confirmChargeId":123}' \
+  http://127.0.0.1:8787/api/import/confirm
+```
+
+预览状态：`matched`（唯一匹配）、`ambiguous`（多条相符，需传 `confirmChargeId`）、`unmatched`（找不到记录）、`energy_mismatch`（订单电量与车端输入相差超过 max(0.3 kWh, 15%)）、`conflict`（订单号或结束时间重复、TeslaMate 已记费用不一致、已有不同订单记录）。重复提交相同内容不会改动配置。入账后 `importRevision` 更新为新的 UUID，便于核对是否生效。
+
 ### 统计口径
 
 - `reports` 默认空。月报及家庭月报每月 1 日北京时间 08:00 发送上月，年报在 1 月 1 日 08:00 发送上年。使用周报同一补发时长。手动预览不依赖自动开关。
 - 行驶净能量由位置功率采样梯形积分，计入回收，跳过超过 60 秒的间隔。有效采样不足记录时长 80% 时不计该段能耗。显示覆盖里程，估算不含停车耗电。达成率为实驶距离除以表显续航减少量。
-- `prices` 填 1 个固定电价或按北京时间 0 至 23 点顺序填 24 个电价（元/kWh）。行驶成本采用出发小时电价，在费用与报表中，可为最近 10 条充电填写订单实付、计费电量和站名。单车配置的 `receipts` 按充电 ID 记录 `paid`（元）、`kwh`（度）和可选 `station`。只保存在本服务，不回写 TeslaMate。每笔按订单实付、数据库费用、单次暂估的顺序取值，均缺失时充电完成通知可按分时电价估算。订单计费电量、车端估算输入量和电池充入量分开显示。单车配置中的 `chargePrices` 按充电 ID 指定单价，仅乘以本次电网输入量，不用于其他充电或行程。已有费用（含零元）优先，暂估与实记分列。油车对比使用 `fuelPer100`（升/百公里）与 `fuelPrice`（元/升）。这些参数也可在顶层统一设置。
+- `prices` 填 1 个固定电价或按北京时间 0 至 23 点顺序填 24 个电价（元/kWh）。行驶成本采用出发小时电价，在费用与报表中，可为最近 10 条充电填写订单实付、计费电量和站名。单车配置的 `receipts` 按充电 ID 记录 `paid`（元）、`kwh`（度）和可选 `station`、`orderId`、`reason`（`manual`/`complete`/`fault`/`unknown`）、`endedAt`（UTC ISO 时间）。单车配置的 `stationTariffs` 按站名单独配置电价，如 `{"某充电站": "00:00=0.45, 08:00=1.1, 22:00=0.45"}`，只影响估算，不会把单次订单折合单价当成长期费率。只保存在本服务，不回写 TeslaMate。每笔按订单实付、数据库费用、单次暂估的顺序取值，均缺失时充电完成通知可按分时电价估算。订单计费电量、车端估算输入量和电池充入量分开显示。单车配置中的 `chargePrices` 按充电 ID 指定单价，仅乘以本次电网输入量，不用于其他充电或行程。已有费用（含零元）优先，暂估与实记分列。油车对比使用 `fuelPer100`（升/百公里）与 `fuelPrice`（元/升）。这些参数也可在顶层统一设置。
 - 充电目标取配置的百分比 `target`，不控制车辆。预计完成时间需要有效充电功率及可用容量 `capacity`（kWh）或足够的电量增量。功率曲线按采样顺序分组。通勤按起终点电子围栏名匹配，同路线按同方向的围栏或地址 ID 匹配。
 - 月年报按到达地统计常去地点和城市，足迹为终点相对位置，不包含底图。年报用电量至少 50% 的样本按月取折算满电额定续航中位数，受温度等因素影响，仅作趋势参考，无法测得真实电池健康度。
 - Docker 健康检查读取最近一次成功轮询的时间。连续异常请查看日志。地名缓存写入时保留最近插入的 2000 项。

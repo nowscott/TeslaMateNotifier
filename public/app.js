@@ -590,6 +590,12 @@ function costs() {
                   field('订单实付（元）', 'paid:' + r.id, bill?.paid, '未录入', 'number') +
                   field('订单计费电量（kWh）', 'kwh:' + r.id, bill?.kwh, '未录入', 'number') +
                   field('充电站名称', 'station:' + r.id, bill?.station, '选填') +
+                  field('订单号', 'orderId:' + r.id, bill?.orderId, '选填') +
+                  '<label>结束原因<select data-field="reason:' + r.id + '">' +
+                  ['', 'manual', 'complete', 'fault', 'unknown']
+                    .map((x) => '<option value="' + x + '"' + ((bill?.reason || '') === x ? ' selected' : '') + '>' + ({ '': '未填写', manual: '用户主动结束', complete: '正常完成', fault: '设备或供电异常', unknown: '原因未确认' })[x] + '</option>')
+                    .join('') +
+                  '</select></label>' +
                   (r.cost != null
                     ? kv('TeslaMate 费用', '¥' + num(r.cost, 2))
                     : field(
@@ -603,7 +609,11 @@ function costs() {
                   (bill?.kwh ? '<p>订单折合单价 ¥' + num(bill.paid / bill.kwh, 4) + '/kWh</p>' : '')
                 );
               })
-              .join(''),
+              .join('') +
+            '<p>站点电价（按站名逐行填写：<code>站名 = 0.65</code> 或分时价 <code>站名 = 00:00=0.45, 08:00=1.1</code>）</p>' +
+            '<textarea rows="3" data-field="stationTariffs" placeholder="番禺广场充电站 = 00:00=0.45, 08:00=1.1, 22:00=0.45">' +
+            esc(Object.entries(p.stationTariffs || {}).map(([k, v]) => k + ' = ' + v).join('\n')) +
+            '</textarea>',
         )
       : '') +
     '<div class="tip">能耗按功率采样估算。充电费用优先使用订单实付，未录入时再读取 TeslaMate 记录。车辆目标优先读取 MQTT，这里的参数只用于估算，不控制车辆。</div>'
@@ -708,12 +718,23 @@ $c.addEventListener('input', (e) => {
   if (type === 'alert') {
     const p = profile();
     p.alerts = toggle(p.alerts ?? s.alerts, k, el.checked);
-  } else if (['paid', 'kwh', 'station'].includes(type)) {
+  } else if (['paid', 'kwh', 'station', 'orderId', 'reason'].includes(type)) {
     const receipts = (profile().receipts ??= {});
     const bill = (receipts[k] ??= {});
     if (el.value === '') delete bill[type];
-    else bill[type] = type === 'station' ? el.value : Number(el.value);
+    else bill[type] = ['paid', 'kwh'].includes(type) ? Number(el.value) : el.value;
     if (!Object.keys(bill).length) delete receipts[k];
+  } else if (field === 'stationTariffs') {
+    const tariffs = {};
+    for (const line of el.value.split(/\n/)) {
+      const i = line.indexOf('=');
+      if (i < 1) continue;
+      const name = line.slice(0, i).trim();
+      const plan = line.slice(i + 1).trim();
+      if (name && plan) tariffs[name] = plan;
+    }
+    if (Object.keys(tariffs).length) profile().stationTariffs = tariffs;
+    else delete profile().stationTariffs;
   } else if (type === 'chargePrice') {
     const prices = (profile().chargePrices ??= {});
     if (el.value === '') delete prices[k];
