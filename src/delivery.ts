@@ -5,6 +5,7 @@ import { config } from './config.js';
 import { getToken } from './pushplus.js';
 import type { OutgoingMessage } from './messages/types.js';
 import type { StateStore } from './state.js';
+import { tariff, type Receipt } from './charging.js';
 
 export const kinds = ['trip', 'start', 'charge', 'weekly', 'monthly', 'yearly', 'family', 'alert'] as const;
 export type Kind = (typeof kinds)[number];
@@ -43,7 +44,9 @@ export interface Profile {
   routes?: Routes;
   prices?: number[];
   vehicle?: string;
-  receipts?: Record<string, { paid: number; kwh: number; station?: string }>;
+  receipts?: Record<string, Receipt>;
+  /** 按充电站名单独配置的电价：固定价 "0.65" 或分时价 "00:00=0.45, 08:00=1.1" */
+  stationTariffs?: Record<string, string>;
   chargePrices?: Record<string, number>;
   target?: number;
   capacity?: number;
@@ -56,6 +59,8 @@ export interface Settings extends Profile {
   channels?: Record<string, Target>;
   cars?: Record<string, Profile>;
   reports?: ('monthly' | 'yearly' | 'family')[];
+  /** 充电订单导入后自增的修订号（UUID），便于核对面板是否读到最新配置 */
+  importRevision?: string;
 }
 const file = config.dataDir + '/panel.json';
 function readSettings(): Settings {
@@ -154,10 +159,31 @@ function validate(settings: Settings) {
             r.paid < 0 ||
             !Number.isFinite(r.kwh) ||
             r.kwh <= 0 ||
-            (r.station !== undefined && (typeof r.station !== 'string' || r.station.length > 100)),
+            (r.station !== undefined && (typeof r.station !== 'string' || !r.station.trim() || r.station.length > 100)) ||
+            (r.reason !== undefined && (typeof r.reason !== 'string' || !Object.hasOwn({ manual: 1, complete: 1, fault: 1, unknown: 1 }, r.reason))) ||
+            (r.orderId !== undefined && (typeof r.orderId !== 'string' || !r.orderId.trim() || r.orderId.length > 100)) ||
+            (r.endedAt !== undefined &&
+              (typeof r.endedAt !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(r.endedAt) || !Number.isFinite(Date.parse(r.endedAt)))),
         ))
     )
       throw Error('请同时填写实付金额和大于零的计费电量，或清空整条订单');
+    if (
+      p.stationTariffs !== undefined &&
+      (id === 'default' ||
+        !p.stationTariffs ||
+        typeof p.stationTariffs !== 'object' ||
+        Array.isArray(p.stationTariffs) ||
+        Object.entries(p.stationTariffs).some(([name, plan]) => {
+          if (!name.trim() || name.length > 100 || typeof plan !== 'string') return true;
+          try {
+            tariff(plan);
+            return false;
+          } catch {
+            return true;
+          }
+        }))
+    )
+      throw Error('站点电价格式错误：按站名填写固定价（0.65）或分时价（00:00=0.45, 08:00=1.1）');
     if (p.prices !== undefined && !Array.isArray(p.prices)) throw Error('电价应为数组');
     if (p.prices && (![1, 24].includes(p.prices.length) || !p.prices.every((v) => Number.isFinite(v) && v >= 0)))
       throw Error('prices 需要 1 或 24 个非负电价');
@@ -187,6 +213,13 @@ export function publicSettings() {
     if (c.url) c.url = '••••';
   }
   return safe;
+}
+/** 内部读改写：基于当前内存配置克隆后修改，校验并落盘 */
+export function mutateSettings(mutate: (next: Settings) => void): Settings {
+  const next = structuredClone(settings);
+  mutate(next);
+  saveSettings(next);
+  return next;
 }
 export function saveSettings(next: Settings) {
   if (!next?.channels || typeof next.channels !== 'object' || Array.isArray(next.channels))

@@ -26,6 +26,7 @@ import { buildWeeklyReport } from './jobs/weekly.js';
 import { buildPeriod } from './jobs/periods.js';
 import { cstDateKey, utcNaive } from './time.js';
 import type { OutgoingMessage } from './messages/types.js';
+import { importOrder, previewOrder, InputError as OrderInputError } from './receipts.js';
 
 const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 class InputError extends Error {}
@@ -130,11 +131,19 @@ async function body(req: IncomingMessage) {
     throw new InputError('请求格式错误');
   }
 }
+function tokenFromFile(name: string): Buffer | null {
+  const file = process.env[name];
+  if (!file) return null;
+  const key = readFileSync(file, 'utf8').trim();
+  if (key.length < 32) throw Error(name + ' 对应令牌至少 32 位');
+  return Buffer.from('Bearer ' + key);
+}
 export function startAdmin() {
-  if (!process.env.ADMIN_TOKEN_FILE) return;
-  const key = readFileSync(process.env.ADMIN_TOKEN_FILE, 'utf8').trim();
-  if (key.length < 32) throw Error('管理令牌至少 32 位');
-  const expected = Buffer.from('Bearer ' + key);
+  const expected = tokenFromFile('ADMIN_TOKEN_FILE');
+  const importExpected = tokenFromFile('IMPORT_TOKEN_FILE');
+  if (!expected && !importExpected) return;
+  const matches = (token: Buffer, key: Buffer | null) =>
+    key !== null && token.length === key.length && timingSafeEqual(token, key);
   const assets = new Map([
     ['/', 'index.html'],
     ['/app.js', 'app.js'],
@@ -166,16 +175,34 @@ export function startAdmin() {
         return;
       }
       const token = Buffer.from(req.headers.authorization ?? '');
-      if (token.length !== expected.length || !timingSafeEqual(token, expected)) {
+      const isImport = path === '/api/import/preview' || path === '/api/import/confirm';
+      const allowed = isImport
+        ? matches(token, importExpected) || matches(token, expected)
+        : matches(token, expected);
+      if (!allowed) {
         res.writeHead(401);
-        res.end('{"error":"请输入有效的管理令牌"}');
+        res.end(isImport ? '{"error":"请输入有效的导入令牌"}' : '{"error":"请输入有效的管理令牌"}');
         return;
       }
       if (req.method !== 'POST' || req.headers['content-type'] !== 'application/json')
         throw new InputError('无效请求');
       const data = await body(req);
-      const id = Number(data.id);
       let result: unknown = { ok: true };
+      if (isImport) {
+        try {
+          result =
+            path === '/api/import/confirm'
+              ? await importOrder({ ...data.order, confirmChargeId: data.confirmChargeId })
+              : await previewOrder(data.order);
+        } catch (e) {
+          if (e instanceof OrderInputError) throw new InputError(e.message);
+          throw e;
+        }
+        res.end(JSON.stringify(result));
+        return;
+      }
+      if (!expected) throw new InputError('未配置管理令牌');
+      const id = Number(data.id);
       if (path === '/api/status') result = await dashboard(id);
       else if (path === '/api/save') {
         try {

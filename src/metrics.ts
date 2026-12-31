@@ -5,6 +5,7 @@ import type { TripRow } from './repos/drives.js';
 import type { ChargeRow } from './repos/charges.js';
 import type { OutgoingMessage } from './messages/types.js';
 import { fmtLocalDateTime } from './time.js';
+import { energyBreakdown, estimate, stopLabels, summarizeSegments } from './charging.js';
 
 export function append(msg: OutgoingMessage, lines: string[]) {
   if (!lines.length) return msg;
@@ -105,10 +106,14 @@ export function chargeMetrics(r: ChargeRow, samples: Sample[], p: Profile) {
       );
   }
   const receipt = p.receipts?.[r.id];
-  if (receipt)
+  if (receipt) {
     lines.push(
       `订单实付 ¥${receipt.paid.toFixed(2)} · 计费 ${receipt.kwh.toFixed(3)} kWh · 均价 ¥${(receipt.paid / receipt.kwh).toFixed(4)}/kWh`,
     );
+    if (receipt.reason) lines.push(`结束原因 ${stopLabels[receipt.reason] ?? stopLabels.unknown}`);
+    lines.push(...energyBreakdown(receipt.kwh, r.energyUsed, r.energyAdded));
+  }
+  const stationPlan = p.stationTariffs?.[r.geofenceName] ?? p.stationTariffs?.[r.addressName];
   const single = p.chargePrices?.[r.id];
   if (single !== undefined && !receipt && !r.cost && r.energyUsed > 0)
     lines.push(
@@ -124,17 +129,21 @@ export function chargeMetrics(r: ChargeRow, samples: Sample[], p: Profile) {
       bars.push('▁▂▃▄▅▆▇█'[Math.min(7, Math.round((mean * 7) / peak))]);
     }
     lines.push('功率趋势 ' + bars.join(''));
-    if (single === undefined && p.prices && !receipt && !r.cost && r.energyUsed > 0) {
-      let sum = 0,
-        cost = 0;
-      const baseline = Math.max(0, samples[samples.length - 1].added - r.energyAdded);
-      for (const [i, x] of samples.entries()) {
-        const added = Math.max(0, x.added - (samples[i - 1]?.added ?? baseline));
-        sum += added;
-        cost += added * price(p, x.hour)!;
+    if (!receipt && !r.cost && r.energyUsed > 0) {
+      if (stationPlan) {
+        try {
+          const cost = estimate(samples, r.energyUsed, r.energyAdded, stationPlan);
+          if (cost !== undefined)
+            lines.push(`按「${r.geofenceName || r.addressName}」站点电价估算 ¥${cost.toFixed(2)}`);
+        } catch {
+          /* 配置校验已保证格式，忽略异常 */
+        }
+      } else if (single === undefined && p.prices && p.prices.every((x) => Number.isFinite(x))) {
+        const cost = estimate(samples, r.energyUsed, r.energyAdded, p.prices);
+        if (cost !== undefined) lines.push('按分时电价估算 ¥' + cost.toFixed(2));
       }
-      if (sum > 0) lines.push('按分时电价估算 ¥' + ((r.energyUsed * cost) / sum).toFixed(2));
     }
+    lines.push(...summarizeSegments(samples));
   }
   return lines;
 }
