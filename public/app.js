@@ -7,7 +7,7 @@ const esc = (v) =>
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;');
-const pages = ['用车概览', '消息预览', '推送记录', '推送渠道', '消息分配', '车辆提醒', '费用与报表', '系统状态', '全部里程', '全部充电'];
+const pages = ['用车概览', '消息预览', '推送记录', '推送渠道', '消息分配', '车辆提醒', '费用与报表', '系统状态', '全部里程', '全部充电', '汽车记账'];
 const paths = [
   'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   'M2 12Q12 -2 22 12Q12 26 2 12 M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0',
@@ -19,6 +19,7 @@ const paths = [
   'M2 12h5l3-8 4 16 3-8h5',
   'M4 19V5h16v14 M8 9h8 M8 13h8 M8 17h5',
   'M13 2L4 14h7l-1 8 9-12h-7z',
+  'M4 4h16v16H4z M8 9h8 M8 13h8 M8 17h4',
 ];
 const icon = (i) =>
   '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="' +
@@ -68,6 +69,7 @@ let token = sessionStorage.getItem('session') || '',
   drive = 0,
   detailTrips = null,
   detailCharges = null,
+  ledger = null,
   channel = '',
   style = '',
   scope = 'global',
@@ -382,6 +384,70 @@ function detailChargesView() {
         );
       })
       .join('') || empty('暂无充电记录'),
+  );
+}
+function ledgerView() {
+  if (!ledger) return box('汽车记账', empty('正在加载…'));
+  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' });
+  const month = today.slice(0, 7);
+  const year = today.slice(0, 4);
+  const sum = (rows) => rows.reduce((n, x) => n + x.amount, 0);
+  const total = sum(ledger.rows);
+  const monthTotal = sum(ledger.rows.filter((x) => x.date.startsWith(month)));
+  const yearTotal = sum(ledger.rows.filter((x) => x.date.startsWith(year)));
+  const cats = {};
+  for (const x of ledger.rows) cats[x.category] = (cats[x.category] || 0) + x.amount;
+  const categories = ['充电', '保险', '保养', '维修', '停车', '过路费', '配件', '洗车美容', '上牌年检', '税费', '其他'];
+  return (
+    '<div class="metrics">' +
+    metric('累计支出', num(total, 2), '元', ledger.rows.length + ' 笔') +
+    metric('本月支出', num(monthTotal, 2), '元', month) +
+    metric('今年支出', num(yearTotal, 2), '元', year) +
+    '</div>' +
+    box(
+      '记一笔',
+      '<div class="formgrid">' +
+        '<label class="field"><span>日期</span><input id="lgDate" type="date" value="' + today + '"></label>' +
+        '<label class="field"><span>分类</span><select id="lgCategory">' +
+        categories.map((x) => '<option>' + esc(x) + '</option>').join('') +
+        '</select></label>' +
+        '<label class="field"><span>项目</span><input id="lgTitle" type="text" placeholder="如 首年保险、充电、保养"></label>' +
+        '<label class="field"><span>金额（元）</span><input id="lgAmount" type="number" step="any" min="0" placeholder="0.00"></label>' +
+        '<label class="field"><span>备注</span><input id="lgNote" type="text" placeholder="选填"></label>' +
+        '</div><button class="primary" data-cmd="ledgerAdd">记一笔</button>',
+    ) +
+    (Object.keys(cats).length
+      ? box(
+          '分类汇总',
+          Object.entries(cats)
+            .sort((a, b) => b[1] - a[1])
+            .map(([k, v]) => kv(k, '¥' + num(v, 2)))
+            .join(''),
+        )
+      : '') +
+    box(
+      '全部账单 · ' + ledger.rows.length + ' 笔',
+      ledger.rows
+        .slice()
+        .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
+        .map(
+          (x) =>
+            '<div class="row"><div class="grow"><strong>' +
+            esc(x.title) +
+            '</strong><small>' +
+            esc(x.date) +
+            ' · ' +
+            esc(x.category) +
+            (x.note ? ' · ' + esc(x.note) : '') +
+            (x.odometer != null ? ' · ' + num(x.odometer, 0) + ' km' : '') +
+            '</small></div><b>¥' +
+            num(x.amount, 2) +
+            '</b>' +
+            link('删除', 'ledgerDelete', x.id) +
+            '</div>',
+        )
+        .join('') || empty('还没有记账记录'),
+    )
   );
 }
 function preview() {
@@ -748,6 +814,7 @@ function draw() {
     'SYSTEM',
     'TRIPS',
     'CHARGES',
+    'LEDGER',
   ][page];
   $('nav').innerHTML = pages
     .map(
@@ -778,6 +845,7 @@ function draw() {
         status,
         detailTripsView,
         detailChargesView,
+        ledgerView,
       ][page]();
   if (page === 1 && d.car) showPreview();
   $('nav').querySelector('.selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -791,6 +859,7 @@ async function refresh(next = id) {
   drive = d.recent?.[0]?.id || 0;
   detailTrips = null;
   detailCharges = null;
+  ledger = null;
   $('shell').hidden = false;
   $('login').hidden = true;
   sessionStorage.setItem('session', token);
@@ -923,6 +992,7 @@ document.addEventListener('click', async (e) => {
         page = Number(v);
         if (page === 8) detailTrips = await api('trips', { id });
         if (page === 9) detailCharges = await api('charges', { id });
+        if (page === 10) ledger = await api('ledger');
       }
       draw();
       window.scrollTo(0, 0);
@@ -946,6 +1016,25 @@ document.addEventListener('click', async (e) => {
       for (const item of [s, ...Object.values(s.cars || {})])
         for (const [k, a] of Object.entries(item.routes || {})) item.routes[k] = a.filter((n) => n !== v);
       mark();
+      draw();
+    }
+    if (cmd === 'ledgerAdd') {
+      const record = {
+        date: $('lgDate').value,
+        category: $('lgCategory').value,
+        title: $('lgTitle').value,
+        amount: Number($('lgAmount').value),
+        note: $('lgNote').value,
+      };
+      await api('ledger/add', { record });
+      ledger = await api('ledger');
+      toast('已记入一笔');
+      draw();
+    }
+    if (cmd === 'ledgerDelete') {
+      if (!(await ask('删除这条记账？', '删除后不可恢复'))) return;
+      await api('ledger/delete', { id: v });
+      ledger = await api('ledger');
       draw();
     }
     if (cmd === 'save') {
