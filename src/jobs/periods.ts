@@ -132,6 +132,14 @@ async function highlights(id: number, start: Date, end: Date, annual: boolean) {
   return lines;
 }
 
+function feeText(n: number, cost: number, priced: number, estimated: number, estimates: number) {
+  return (
+    (priced ? ` · 已记 ¥${cost.toFixed(2)}` : '') +
+    (estimates ? ` · ${estimates} 次暂估 ¥${estimated.toFixed(2)}` : '') +
+    (n > priced + estimates ? ` · ${n - priced - estimates} 次未记费用` : '')
+  );
+}
+
 export async function buildPeriod(
   kind: Period,
   list: CarRow[],
@@ -148,7 +156,9 @@ export async function buildPeriod(
     kwh = 0,
     cost = 0,
     n = 0,
-    priced = 0;
+    priced = 0,
+    estimated = 0,
+    estimates = 0;
   for (const car of list) {
     const d = await driveStats(car.id, from, to),
       c = await chargeStats(car.id, from, to);
@@ -157,19 +167,11 @@ export async function buildPeriod(
     cost += c.cost;
     n += c.n;
     priced += c.costed;
+    estimated += c.estimated;
+    estimates += c.estimates;
     lines.push(
       '🚗 ' + car.name + ' · ' + d.n + ' 次 · ' + d.km.toFixed(1) + ' km · ' + d.minutes + ' 分',
-      '⚡ ' +
-        c.n +
-        ' 次 · ' +
-        c.kwh.toFixed(1) +
-        ' kWh · 已记费用 ¥' +
-        c.cost.toFixed(2) +
-        '（' +
-        c.costed +
-        '/' +
-        c.n +
-        '）',
+      `⚡ ${c.n} 次 · ${c.kwh.toFixed(1)} kWh` + feeText(c.n, c.cost, c.costed, c.estimated, c.estimates),
     );
     lines.push(...(await costs(car.id, from, to, d.km, c.cost, c.n, c.costed)));
     const longest = await longestDrive(car.id, from, to);
@@ -178,7 +180,7 @@ export async function buildPeriod(
   }
   if (kind === 'family')
     lines.unshift(
-      `合计 ${km.toFixed(1)} km · ${kwh.toFixed(1)} kWh · 已记费用 ¥${cost.toFixed(2)}（${priced}/${n}）`,
+      `合计 ${km.toFixed(1)} km · ${kwh.toFixed(1)} kWh${feeText(n, cost, priced, estimated, estimates)}`,
     );
   return append(msg, lines);
 }

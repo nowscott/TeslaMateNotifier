@@ -58,7 +58,7 @@ async function dashboard(id: number) {
     to = utcNaive(now),
     month = utcNaive(new Date(cstDateKey(now).slice(0, 7) + '-01T00:00:00+08:00'));
   const days = Array.from({ length: 14 }, (_, i) => cstDateKey(new Date(+now - (13 - i) * 86400000)));
-  const [trips, charging, pos, daily, recent, state] = await Promise.all([
+  const [trips, charging, pos, daily, recent, state, recentCharges] = await Promise.all([
     driveStats(car.id, month, to),
     chargeStats(car.id, month, to),
     latestPosition(car.id, to),
@@ -73,6 +73,12 @@ async function dashboard(id: number) {
       [car.id],
     ),
     query(`select state::text as status from states where car_id=$1 order by id desc limit 1`, [car.id]),
+    query(
+      `select id,to_char(start_date+interval '8 hours','YYYY-MM-DD HH24:MI') stamp,
+     charge_energy_used::float8 as input,cost::float8 as cost from charging_processes
+     where car_id=$1 and end_date is not null order by id desc limit 10`,
+      [car.id],
+    ),
   ]);
   return {
     ...base,
@@ -80,6 +86,7 @@ async function dashboard(id: number) {
     charging,
     pos,
     recent,
+    recentCharges,
     state: state[0]?.status,
     mqtt: telemetry(car.id),
     daily: days.map((d) => ({ d, km: daily.find((x) => x.d === d)?.km ?? 0 })),

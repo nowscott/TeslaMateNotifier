@@ -39,6 +39,7 @@ export function buildWeeklyMessage(d: WeeklyData): OutgoingMessage {
     } else if (ccur.costed > 0) {
       ch += ` · 已记费用 ¥${f2(ccur.cost)}（部分未记）`;
     }
+    if (ccur.estimates) ch += ` · 另有 ${ccur.estimates} 次暂估 ¥${f2(ccur.estimated)}`;
     lines.push(ch);
   } else {
     lines.push('**⚡ 本期无充电记录**');

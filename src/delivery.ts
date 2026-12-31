@@ -42,6 +42,8 @@ export interface Profile {
   tire?: number;
   routes?: Routes;
   prices?: number[];
+  vehicle?: string;
+  chargePrices?: Record<string, number>;
   target?: number;
   capacity?: number;
   fuelPer100?: number;
@@ -124,6 +126,19 @@ function validate(settings: Settings) {
       (p.drain ?? 0) > 100
     )
       throw Error('提醒阈值无效');
+    if (p.vehicle !== undefined && (typeof p.vehicle !== 'string' || p.vehicle.length > 100))
+      throw Error('车型说明最多 100 字');
+    if (
+      p.chargePrices !== undefined &&
+      (id === 'default' ||
+        !p.chargePrices ||
+        typeof p.chargePrices !== 'object' ||
+        Array.isArray(p.chargePrices) ||
+        Object.entries(p.chargePrices).some(
+          ([key, price]) => !/^[1-9]\d*$/.test(key) || !Number.isFinite(price) || price < 0,
+        ))
+    )
+      throw Error('单次电价需要有效的充电 ID 和非负价格');
     if (p.prices !== undefined && !Array.isArray(p.prices)) throw Error('电价应为数组');
     if (p.prices && (![1, 24].includes(p.prices.length) || !p.prices.every((v) => Number.isFinite(v) && v >= 0)))
       throw Error('prices 需要 1 或 24 个非负电价');

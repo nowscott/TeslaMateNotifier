@@ -226,7 +226,12 @@ function dashboard() {
     metric('本月行驶', num(m.km), 'km', m.n + ' 次行程') +
     metric('本月驾驶', num(m.minutes / 60), '小时', m.minutes + ' 分钟') +
     metric('本月充电', num(c.kwh), 'kWh', c.n + ' 次充电') +
-    metric('已记充电费用', c.costed ? num(c.cost, 2) : '—', '元', c.costed + ' / ' + c.n + ' 次有费用记录') +
+    metric(
+      c.estimates ? '充电费用（含暂估）' : '已记充电费用',
+      c.costed || c.estimates ? num(c.cost + c.estimated, 2) : '—',
+      '元',
+      c.costed + ' 次已记 · ' + c.estimates + ' 次暂估 · ' + (c.n - c.costed - c.estimates) + ' 次未记',
+    ) +
     '</div>' +
     '<div class="split"><section class="box chartbox"><div class="between"><h2>近 14 天里程</h2><small>单位 km</small></div><p>' +
     d.daily[0].d.slice(5) +
@@ -540,6 +545,7 @@ function costs() {
     box(
       '费用与车辆参数 · ' + d.car.name,
       '<div class="formgrid">' +
+        field('车型说明', 'vehicle', p.vehicle, '可选，不修改 TeslaMate 车名', 'text', true) +
         field(
           '电价（元/kWh） · 填一个单价，或从 0 时开始填 24 个小时电价',
           'prices',
@@ -560,6 +566,27 @@ function costs() {
           .join('') +
         '</div>',
     ) +
+    (d.recentCharges.length
+      ? box(
+          '最近充电 · 单次暂估',
+          '<p>只适用于对应记录，不影响其他充电和行程。若 TeslaMate 已有费用，将优先使用实记金额。</p><div class="formgrid">' +
+            d.recentCharges
+              .map((r) => {
+                const label = '#' + r.id + ' · ' + r.stamp + ' · 输入 ' + num(r.input, 2) + ' kWh';
+                return r.cost != null || !(r.input > 0)
+                  ? kv(label, r.cost != null ? '已记 ¥' + num(r.cost, 2) : '缺少输入电量')
+                  : field(
+                      label + ' · 单价（元/kWh）',
+                      'chargePrice:' + r.id,
+                      p.chargePrices?.[r.id],
+                      '留空不估算',
+                      'number',
+                    );
+              })
+              .join('') +
+            '</div>',
+        )
+      : '') +
     '<div class="tip">能耗按功率采样估算。充电费用优先使用 TeslaMate 记录。车辆目标优先读取 MQTT，这里的参数只用于估算，不控制车辆。</div>'
   );
 }
@@ -662,6 +689,10 @@ $c.addEventListener('input', (e) => {
   if (type === 'alert') {
     const p = profile();
     p.alerts = toggle(p.alerts ?? s.alerts, k, el.checked);
+  } else if (type === 'chargePrice') {
+    const prices = (profile().chargePrices ??= {});
+    if (el.value === '') delete prices[k];
+    else prices[k] = Number(el.value);
   } else if (type === 'report') s.reports = toggle(s.reports, k, el.checked);
   else {
     const p = page === 3 ? s.channels[el.closest('[data-name]').dataset.name] : profile();

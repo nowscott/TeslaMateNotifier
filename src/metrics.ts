@@ -104,6 +104,11 @@ export function chargeMetrics(r: ChargeRow, samples: Sample[], p: Profile) {
         `损耗 ${(r.energyUsed - r.energyAdded).toFixed(2)} kWh · 效率 ${((100 * r.energyAdded) / r.energyUsed).toFixed(1)}%`,
       );
   }
+  const single = p.chargePrices?.[r.id];
+  if (single !== undefined && !r.cost && r.energyUsed > 0)
+    lines.push(
+      `单次暂估 ¥${(r.energyUsed * single).toFixed(2)}（输入 ${r.energyUsed.toFixed(2)} kWh × ¥${single}/kWh）`,
+    );
   if (samples.length) {
     const peak = Math.max(1, r.peakPower);
     const step = Math.ceil(samples.length / 32);
@@ -114,11 +119,12 @@ export function chargeMetrics(r: ChargeRow, samples: Sample[], p: Profile) {
       bars.push('▁▂▃▄▅▆▇█'[Math.min(7, Math.round((mean * 7) / peak))]);
     }
     lines.push('功率趋势 ' + bars.join(''));
-    if (p.prices && !r.cost && r.energyUsed > 0) {
+    if (single === undefined && p.prices && !r.cost && r.energyUsed > 0) {
       let sum = 0,
         cost = 0;
+      const baseline = Math.max(0, samples[samples.length - 1].added - r.energyAdded);
       for (const [i, x] of samples.entries()) {
-        const added = Math.max(0, x.added - (samples[i - 1]?.added ?? 0));
+        const added = Math.max(0, x.added - (samples[i - 1]?.added ?? baseline));
         sum += added;
         cost += added * price(p, x.hour)!;
       }

@@ -1,7 +1,8 @@
 // 仅在临时表中运行。连接固定在同一会话，断开即清除。
 import assert from 'node:assert/strict';
 import { pool } from '../dist/db.js';
-import { cars } from '../dist/repos/reports.js';
+import { settings } from '../dist/delivery.js';
+import { cars, chargeStats } from '../dist/repos/reports.js';
 import { previewLatestTrip } from '../dist/jobs/trip.js';
 import { previewLatestCharge } from '../dist/jobs/charge.js';
 import { buildPeriod } from '../dist/jobs/periods.js';
@@ -48,6 +49,16 @@ try {
   assert.match((await buildPeriod('monthly', [list[0]], now)).content, /1.0 km/);
   assert.match((await buildPeriod('yearly', [list[0]], now)).content, /年度到访足迹/);
   assert.match((await buildPeriod('family', list, now)).content, /合计 16.0 km/);
+  settings.cars = { 1: { chargePrices: { 1: 0.55 } } };
+  const fees = () => chargeStats(1, '2026-12-01', '2027-01-01');
+  assert.equal((await fees()).estimates, 0);
+  await pool.query('update pg_temp.charging_processes set cost=null where id=1');
+  const summary = await fees();
+  assert.equal(summary.estimated, 5.5);
+  assert.equal(summary.costed, 0);
+  assert.equal((await chargeStats(2, '2026-12-01', '2027-01-01')).estimates, 0);
+  assert.match((await buildPeriod('monthly', [list[0]], now)).content, /暂估 ¥5.50/);
+  assert.match((await previewLatestCharge(1)).content, /暂估 ¥5.50/);
   console.log('PostgreSQL integration passed');
 } finally {
   await pool.end();

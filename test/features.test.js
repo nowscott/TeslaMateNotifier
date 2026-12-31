@@ -84,6 +84,13 @@ test('分时计费按充入增量加权，缺少目标时不编造到达时间',
     { prices },
   );
   assert.match(result.join(' '), /16.67/);
+  const offset = samples.map((x) => ({ ...x, added: x.added + 1 }));
+  assert.deepEqual(
+    chargeMetrics({ ended: true, durationMin: 60, energyAdded: 9, energyUsed: 10, peakPower: 10 }, offset, {
+      prices,
+    }),
+    result,
+  );
   assert.deepEqual(chargeMetrics({ ended: false }, samples, {}), []);
   assert.match(chargeMetrics({ ended: false }, samples, { target: 80, capacity: 50 }).join(' '), /10:00/);
 });

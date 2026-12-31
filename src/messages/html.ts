@@ -402,6 +402,7 @@ export function buildWeeklyHtmlMessage(d: WeeklyData): OutgoingMessage {
     } else if (ccur.costed > 0) {
       chargeSub += ` · 已记 ¥${f2(ccur.cost)}`;
     }
+    if (ccur.estimates) chargeSub += ` · 暂估 ¥${f2(ccur.estimated)}`;
   }
   parts.push(
     `<table style="width:100%;border-collapse:collapse;margin:10px 0 0;table-layout:fixed;"><tr>` +
