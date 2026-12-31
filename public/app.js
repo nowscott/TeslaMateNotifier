@@ -397,7 +397,7 @@ function ledgerView() {
   const yearTotal = sum(ledger.rows.filter((x) => x.date.startsWith(year)));
   const cats = {};
   for (const x of ledger.rows) cats[x.category] = (cats[x.category] || 0) + x.amount;
-  const categories = ['充电', '保险', '保养', '维修', '停车', '过路费', '配件', '洗车美容', '上牌年检', '税费', '其他'];
+  const categories = ['购车', '充电', '保险', '保养', '维修', '停车', '过路费', '配件', '洗车美容', '上牌年检', '税费', '其他'];
   return (
     '<div class="metrics">' +
     metric('累计支出', num(total, 2), '元', ledger.rows.length + ' 笔') +
