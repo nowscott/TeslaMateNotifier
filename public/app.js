@@ -169,7 +169,7 @@ const online = () => Date.now() - d.heartbeat < 240000;
 function mark(flag = true) {
   dirty = flag;
   $('dirty').textContent = flag ? '有未保存的修改' : '';
-  $('save').hidden = !flag;
+  if ($('save')) $('save').hidden = !flag;
 }
 function events(items) {
   return (
@@ -186,7 +186,6 @@ function events(items) {
           (e.error ? '<small class="bad">' + esc(e.error) + '</small>' : '') +
           '</div>' +
           badge(e.status === 'accepted' ? '接口已接收' : '失败', e.status === 'accepted' ? 'good' : 'failed') +
-          (e.retry ? link('重发', 'retry', e.id) : '') +
           '</div>',
       )
       .join('') || empty('还没有推送记录')
@@ -407,25 +406,12 @@ function ledgerView() {
   const yearTotal = sum(ledger.rows.filter((x) => x.date.startsWith(year)));
   const cats = {};
   for (const x of ledger.rows) cats[x.category] = (cats[x.category] || 0) + x.amount;
-  const categories = ['购车', '保险', '延保', '充电', '保养', '维修', '停车', '过路费', '配件', '洗车美容', '上牌年检', '税费', '其他'];
   return (
     '<div class="metrics">' +
     metric('累计支出', num(total, 2), '元', ledger.rows.length + ' 笔') +
     metric('本月支出', num(monthTotal, 2), '元', month) +
     metric('今年支出', num(yearTotal, 2), '元', year) +
     '</div>' +
-    box(
-      '记一笔',
-      '<div class="formgrid">' +
-        '<label class="field"><span>日期</span><input id="lgDate" type="date" value="' + today + '"></label>' +
-        '<label class="field"><span>分类</span><select id="lgCategory">' +
-        categories.map((x) => '<option>' + esc(x) + '</option>').join('') +
-        '</select></label>' +
-        '<label class="field"><span>项目</span><input id="lgTitle" type="text" placeholder="如 首年保险、充电、保养"></label>' +
-        '<label class="field"><span>金额（元）</span><input id="lgAmount" type="number" step="any" min="0" placeholder="0.00"></label>' +
-        '<label class="field"><span>备注</span><input id="lgNote" type="text" placeholder="选填"></label>' +
-        '</div><button class="primary" data-cmd="ledgerAdd">记一笔</button>',
-    ) +
     ((ledger.recurring || []).length
       ? box(
           '定期账单',
@@ -452,7 +438,6 @@ function ledgerView() {
                 '</small></div><b>¥' +
                 num(r.amount, 2) +
                 '</b>' +
-                link('删除', 'recurringDelete', r.id) +
                 '</div>'
               );
             })
@@ -486,7 +471,6 @@ function ledgerView() {
             '</small></div><b>¥' +
             num(x.amount, 2) +
             '</b>' +
-            link('删除', 'ledgerDelete', x.id) +
             '</div>',
         )
         .join('') || empty('还没有记账记录'),
@@ -525,7 +509,7 @@ function preview() {
               drive || d.recent[0]?.id,
             )
           : '') +
-        '<button class="primary" data-cmd="preview">生成预览</button><button data-cmd="test">发送无车辆数据的测试消息</button></div>',
+        '<button class="primary" data-cmd="preview">生成预览</button></div>',
     ) +
     '<div class="tip">预览不会发送通知。图文为浏览器模拟，客户端可能过滤样式。' +
     (d.external ? '面板只读取已有地名缓存，实际推送可能补充地标。' : '') +
@@ -535,8 +519,6 @@ function preview() {
   );
 }
 async function showPreview() {
-  const test = document.querySelector('[data-cmd="test"]');
-  if (test) test.hidden = channel.startsWith('demo:');
   const current = ++seq;
   const phone = $('phone');
   if (!phone) return;
@@ -583,54 +565,34 @@ async function showPreview() {
   }
 }
 function channels() {
+  const styleNames = { auto: '渠道默认', compact: '简洁', markdown: 'Markdown', text: '纯文本' };
   return (
-    '<div class="box"><div class="between"><h2>添加渠道</h2><div class="actions"><select id="newtype" aria-label="渠道类型">' +
-    opts(drivers, 'bark') +
-    '</select><button data-cmd="add">＋ 添加</button></div></div><p>每个渠道对应一个收件人或机器人。新增后请在消息分配中选择接收类型。密钥和地址留在服务器，用 •••• 占位。</p></div>' +
     Object.entries(s.channels)
       .map(([name, c]) => {
-        const tokenName = { pushplus: 'Token', bark: '设备 Key', serverchan: 'SendKey', telegram: 'Bot Token' }[
-          c.type
+        const rows = [
+          ['类型', drivers[c.type]],
+          ['消息样式', styleNames[c.style || 'auto'] || c.style || '渠道默认'],
+          ...(c.prefix ? [['标题前缀', c.prefix]] : []),
+          ...(c.footer ? [['附加文字', c.footer]] : []),
+          ...(c.type === 'pushplus'
+            ? [
+                ['隐藏路线图', c.hideMap ? '是' : '否'],
+                ['卡片强调色', c.accent || '#2563eb'],
+              ]
+            : []),
+          ...(c.type === 'bark' && c.sound ? [['提示音', c.sound]] : []),
+          [
+            c.type === 'pushplus' ? 'Token' : '接口地址',
+            c.token || c.url ? '已配置（已脱敏）' : '使用默认配置',
+          ],
         ];
-        const styles = { auto: '渠道默认' };
-        if (c.type === 'pushplus')
-          Object.assign(styles, { compact: '简洁 HTML', markdown: 'Markdown', text: '纯文本' });
-        else Object.assign(styles, { compact: '六行摘要', text: '纯文本' });
-        return (
-          '<section class="box" data-name="' +
-          esc(name) +
-          '"><div class="between"><h2>' +
-          esc(drivers[c.type]) +
-          ' · ' +
-          esc(name) +
-          '</h2>' +
-          link('删除', 'remove', name) +
-          '</div><div class="formgrid">' +
-          (tokenName
-            ? field(
-                tokenName,
-                'token',
-                c.token,
-                c.type === 'pushplus' ? '留空使用挂载的令牌文件' : '填写后保存',
-                'password',
-              )
-            : '') +
-          (c.type === 'telegram' ? field('Chat ID', 'chatId', c.chatId) : '') +
-          field('接口地址', 'url', c.url, tokenName ? '可选，默认官方接口' : '完整 Webhook 地址', 'password') +
-          '<label class="field"><span>消息样式</span><select data-field="style">' +
-          opts(styles, c.style || 'auto') +
-          '</select></label>' +
-          field('标题前缀', 'prefix', c.prefix, '可选，最多 35 字符') +
-          field('附加文字', 'footer', c.footer, '可选，最多 500 字符') +
-          (c.type === 'pushplus'
-            ? check('隐藏路线图', 'hideMap', c.hideMap) +
-              field('卡片强调色', 'accent', c.accent || '#2563eb', '', 'color')
-            : '') +
-          (c.type === 'bark' ? field('提示音', 'sound', c.sound) : '') +
-          '</div></section>'
+        return box(
+          (drivers[c.type] || c.type) + ' · ' + name,
+          rows.map(([k, v]) => kv(k, v)).join(''),
         );
       })
-      .join('')
+      .join('') +
+    '<div class="tip">本页只展示当前推送渠道配置，新增或修改渠道请由维护者在配置文件中完成。</div>'
   );
 }
 function routes() {
@@ -671,32 +633,38 @@ function routes() {
       if (k === 'alert' && !(s.cars?.[id]?.alerts ?? s.alerts)?.length)
         result = badge('未开启') + link('车辆提醒', 'page', 5);
       const choices = names
-        .map(
-          (n) => `<label class="check"><input type="checkbox" data-route="${k}" data-dest="${esc(n)}"
-      aria-label="${kinds[k]} ${esc(n)}" ${selected.includes(n) ? 'checked' : ''} ${active ? '' : 'disabled'}>${esc(label(n))}</label>`,
-        )
-        .join('');
+        .map((n) => badge(label(n), selected.includes(n) ? 'good' : ''))
+        .join(' ');
       return `<div class="route-row">
       <div><strong>${k === 'default' ? (global ? '全局默认' : '本车默认') : kinds[k]}</strong><small>${source}</small></div>
-      <div class="route-options">${fixed ? '' : `<label class="check"><input type="checkbox" data-route="${k}" aria-label="${kinds[k]}单独设置" ${active ? 'checked' : ''}>单独设置</label>`}
-      <div class="chips">${choices}</div></div>
+      <div class="route-options"><div class="chips">${choices}</div></div>
       <div class="route-result">${result}${vehicleOverride ? '<small>本车设置优先</small>' : ''}</div>
     </div>`;
     });
   return `<section class="box routing">
     <div class="between"><h2>哪些消息发到哪里？</h2><select id="scope" aria-label="接收范围">${opts({ global: '全局配置', car: '仅 ' + d.car.name }, scope)}</select></div>
-    <div class="tip">灰色勾选表示继承渠道。是否发送请看每行的结果。勾选“单独设置”后，只发到这一行选中的渠道；一个都不选就停发。取消“单独设置”即可恢复默认。</div>
-    <p>例如，只想停发充电开始通知，就在“充电开始”勾选“单独设置”，留空渠道并保存。“充电完成”不受影响。</p>
-    <div class="route-row route-head"><span>消息类型</span><span>接收渠道（可多选）</span><span>${esc(d.car.name)} · ${dirty ? '保存后' : '当前'}结果</span></div>
+    <div class="tip">本页只展示当前路由配置；亮起的标签为该类型实际使用的渠道，修改请由维护者在配置文件中完成。</div>
+    <div class="route-row route-head"><span>消息类型</span><span>当前选中渠道</span><span>${esc(d.car.name)} · 当前结果</span></div>
     ${rows.join('')}
     <details><summary>全局配置和本车设置同时存在时，按哪个发送？</summary>
-    <p>按“本车该类型 → 本车默认 → 全局该类型 → 全局默认”的顺序，使用第一项已设置的规则。明确留空也算已设置。家庭月报汇总所有车辆，只使用全局的家庭月报渠道。</p>
-    <p>分配渠道不会自动开启月报、年报、家庭月报或车辆提醒。请在对应页面开启后保存。</p></details>
+    <p>按“本车该类型 → 本车默认 → 全局该类型 → 全局默认”的顺序，使用第一项已设置的规则。明确留空也算已设置。家庭月报汇总所有车辆，只使用全局的家庭月报渠道。</p></details>
   </section>`;
 }
 function rules() {
   const p = { ...s, ...s.cars?.[id] },
     live = d.mqtt;
+  const enabled = Object.entries(ruleNames)
+    .filter(([k]) => p.alerts?.includes(k))
+    .map(([, n]) => badge(n, 'good'))
+    .join(' ');
+  const thresholds = [
+    ['低电量阈值', p.low != null ? p.low + '%' : '20%'],
+    ['停车掉电阈值', (p.drain != null ? p.drain : 5) + ' 个百分点'],
+    ['停车后等待', (p.delay != null ? p.delay : 10) + ' 分钟'],
+    ['持续在线判定', (p.awake != null ? p.awake : 120) + ' 分钟'],
+    ['自定义胎压下限', p.tire != null ? p.tire + ' bar' : '使用车辆自带警告'],
+    ['家庭电子围栏', p.home || '家'],
+  ];
   return (
     '<div class="tip ' +
     (live.connected ? '' : 'alert') +
@@ -704,39 +672,38 @@ function rules() {
     (live.connected ? '已连接 MQTT。' : 'MQTT 未连接，实时车窗、车锁和充电中断判断不可用。') +
     ' 数据超过 15 分钟或车辆离线时暂停判断。每种异常持续期间仅提醒一次。</div>' +
     box(
-      '启用提醒 · ' + d.car.name,
-      '<div class="rules">' +
-        Object.entries(ruleNames)
-          .map(([k, n]) => check(n, 'alert:' + k, p.alerts?.includes(k)))
-          .join('') +
-        '</div><p>使用消息分配中的“车辆提醒”渠道。车窗与车锁提醒需要确认车内无人。胎压默认只采用车辆发出的警告。</p>',
+      '已启用提醒 · ' + d.car.name,
+      (enabled ? '<div class="chips">' + enabled + '</div>' : empty('未启用任何车辆提醒')) +
+        '<p>使用消息分配中的“车辆提醒”渠道。车窗与车锁提醒需要确认车内无人。胎压默认只采用车辆发出的警告。</p>',
     ) +
     box(
       '提醒阈值',
-      '<div class="formgrid">' +
-        [
-          ['低电量（%）', 'low', 20],
-          ['停车掉电（百分点）', 'drain', 5],
-          ['停车后等待（分钟）', 'delay', 10],
-          ['持续在线（分钟）', 'awake', 120],
-          ['自定义胎压下限（bar）', 'tire', '可选'],
-          ['家庭电子围栏', 'home', '家'],
-        ]
-          .map(([l, k, v]) => field(l, k, p[k], v, k === 'home' ? 'text' : 'number'))
-          .join('') +
-        '</div>',
+      thresholds.map(([k, v]) => kv(k, v)).join('') +
+        '<div class="tip">阈值只用于说明当前配置，不在面板内修改。</div>',
     )
   );
 }
 function costs() {
   const p = { ...s, ...s.cars?.[id] };
+  const reports = ['monthly', 'yearly', 'family']
+    .map((k) => badge(kinds[k], s.reports?.includes(k) ? 'good' : ''))
+    .join(' ');
+  const params = [
+    ['车型说明', p.vehicle || '未设置'],
+    ['电价（元/kWh）', p.prices?.length ? p.prices.join(', ') : '未设置'],
+    ['对比油耗（L/100 km）', p.fuelPer100 != null ? String(p.fuelPer100) : '未设置'],
+    ['油价（元/L）', p.fuelPrice != null ? '¥' + num(p.fuelPrice, 2) : '未设置'],
+    ['可用容量（kWh）', p.capacity != null ? String(p.capacity) : '未设置'],
+    ['充电目标（%）', p.target != null ? p.target + '%' : '未设置'],
+    ['家 · 电子围栏', p.home || '未设置'],
+    ['工作地点 · 电子围栏', p.work || '未设置'],
+  ];
+  const tariffs = Object.entries(p.stationTariffs || {});
   return (
     box(
       '自动报告 · 全部车辆',
       '<div class="chips" style="margin:16px 0">' +
-        ['monthly', 'yearly', 'family']
-          .map((k) => check(kinds[k], 'report:' + k, s.reports?.includes(k)))
-          .join('') +
+        reports +
         '</div><p>月报与家庭汇总每月 1 日 08:00，年报每年 1 月 1 日 08:00。周报在周' +
         (d.weekly.full ? '一' : '日') +
         ' ' +
@@ -745,71 +712,48 @@ function costs() {
     ) +
     box(
       '费用与车辆参数 · ' + d.car.name,
-      '<div class="formgrid">' +
-        field('车型说明', 'vehicle', p.vehicle, '可选，不修改 TeslaMate 车名', 'text', true) +
-        field(
-          '电价（元/kWh） · 填一个单价，或从 0 时开始填 24 个小时电价',
-          'prices',
-          p.prices?.join(', '),
-          '用逗号分隔',
-          'text',
-          true,
-        ) +
-        [
-          ['对比油耗（L/100 km）', 'fuelPer100'],
-          ['油价（元/L）', 'fuelPrice'],
-          ['可用容量（kWh）', 'capacity'],
-          ['充电目标（%）', 'target'],
-          ['家 · 电子围栏', 'home'],
-          ['工作地点 · 电子围栏', 'work'],
-        ]
-          .map(([label, k]) => field(label, k, p[k], '可选', ['home', 'work'].includes(k) ? 'text' : 'number'))
-          .join('') +
-        '</div>',
+      params.map(([k, v]) => kv(k, v)).join('') +
+        (tariffs.length
+          ? kv('站点电价', tariffs.map(([k, v]) => k + ' = ' + v).join('；'))
+          : kv('站点电价', '未设置')),
     ) +
     (d.recentCharges.length
       ? box(
           '最近充电 · 订单与估算',
-          '<p>实付金额和计费电量一起填写，优先于 TeslaMate 记录和暂估单价。只在本服务保存，不改原始数据。</p>' +
-            d.recentCharges
-              .map((r) => {
-                const bill = p.receipts?.[r.id];
-                return (
-                  '<div class="row"><strong>#' +
-                  r.id +
-                  ' · ' +
-                  esc(r.stamp) +
-                  '</strong><small>车端输入 ' +
-                  num(r.input, 2) +
-                  ' kWh</small></div>' +
-                  '<div class="formgrid">' +
-                  field('订单实付（元）', 'paid:' + r.id, bill?.paid, '未录入', 'number') +
-                  field('订单计费电量（kWh）', 'kwh:' + r.id, bill?.kwh, '未录入', 'number') +
-                  field('充电站名称', 'station:' + r.id, bill?.station, '选填') +
-                  field('订单号', 'orderId:' + r.id, bill?.orderId, '选填') +
-                  '<label>结束原因<select data-field="reason:' + r.id + '">' +
-                  ['', 'manual', 'complete', 'fault', 'unknown']
-                    .map((x) => '<option value="' + x + '"' + ((bill?.reason || '') === x ? ' selected' : '') + '>' + ({ '': '未填写', manual: '用户主动结束', complete: '正常完成', fault: '设备或供电异常', unknown: '原因未确认' })[x] + '</option>')
-                    .join('') +
-                  '</select></label>' +
-                  (r.cost != null
-                    ? kv('TeslaMate 费用', '¥' + num(r.cost, 2))
-                    : field(
-                        '备用暂估单价（元/kWh）',
-                        'chargePrice:' + r.id,
-                        p.chargePrices?.[r.id],
-                        '无账单时才使用',
-                        'number',
-                      )) +
-                  '</div>' +
-                  (bill?.kwh ? '<p>订单折合单价 ¥' + num(bill.paid / bill.kwh, 4) + '/kWh</p>' : '')
-                );
-              })
-              .join('') +
-            '<p>站点电价（按站名逐行填写：<code>站名 = 0.65</code> 或分时价 <code>站名 = 00:00=0.45, 08:00=1.1</code>）</p>' +
-            '<textarea rows="3" data-field="stationTariffs" placeholder="番禺广场充电站 = 00:00=0.45, 08:00=1.1, 22:00=0.45">' +
-            esc(Object.entries(p.stationTariffs || {}).map(([k, v]) => k + ' = ' + v).join('\n')) +
-            '</textarea>',
+          d.recentCharges
+            .map((r) => {
+              const bill = p.receipts?.[r.id];
+              const reasonNames = {
+                manual: '用户主动结束',
+                complete: '正常完成',
+                fault: '设备或供电异常',
+                unknown: '原因未确认',
+              };
+              return (
+                '<div class="row"><strong>#' +
+                r.id +
+                ' · ' +
+                esc(r.stamp) +
+                '</strong><small>车端输入 ' +
+                num(r.input, 2) +
+                ' kWh</small></div>' +
+                kv('订单实付', bill?.paid != null ? '¥' + num(bill.paid, 2) : '未录入') +
+                kv('订单计费电量', bill?.kwh != null ? num(bill.kwh, 2) + ' kWh' : '未录入') +
+                (bill?.station ? kv('充电站名称', bill.station) : '') +
+                (bill?.orderId ? kv('订单号', bill.orderId) : '') +
+                kv('结束原因', reasonNames[bill?.reason] || '未填写') +
+                (bill?.kwh && bill?.paid != null
+                  ? kv('订单折合单价', '¥' + num(bill.paid / bill.kwh, 4) + '/kWh')
+                  : '') +
+                (r.cost != null
+                  ? kv('TeslaMate 费用', '¥' + num(r.cost, 2))
+                  : kv(
+                      '备用暂估电价',
+                      p.chargePrices?.[r.id] != null ? '¥' + num(p.chargePrices[r.id], 4) + '/kWh' : '未设置',
+                    ))
+              );
+            })
+            .join(''),
         )
       : '') +
     '<div class="tip">能耗按功率采样估算。充电费用优先使用订单实付，未录入时再读取 TeslaMate 记录。车辆目标优先读取 MQTT，这里的参数只用于估算，不控制车辆。</div>'
@@ -1042,77 +986,14 @@ document.addEventListener('click', async (e) => {
     }
     if (cmd === 'exit' && (await discard())) reset();
     if (cmd === 'refresh' && (await discard())) await refresh();
-    if (cmd === 'add') {
-      const type = $('newtype').value;
-      let name = type,
-        i = 1;
-      while (s.channels[name]) name = type + ++i;
-      s.channels[name] = { type };
-      mark();
-      draw();
-      $c.lastElementChild.scrollIntoView({ block: 'center' });
-    }
-    if (cmd === 'remove') {
-      if (Object.keys(s.channels).length === 1) throw Error('至少保留一个渠道');
-      if (!(await ask('删除 ' + v + '？', '保存后，该渠道将从全部车辆的接收范围中移除。'))) return;
-      delete s.channels[v];
-      for (const item of [s, ...Object.values(s.cars || {})])
-        for (const [k, a] of Object.entries(item.routes || {})) item.routes[k] = a.filter((n) => n !== v);
-      mark();
-      draw();
-    }
-    if (cmd === 'ledgerAdd') {
-      const record = {
-        date: $('lgDate').value,
-        category: $('lgCategory').value,
-        title: $('lgTitle').value,
-        amount: Number($('lgAmount').value),
-        note: $('lgNote').value,
-      };
-      await api('ledger/add', { record });
-      ledger = await api('ledger');
-      toast('已记入一笔');
-      draw();
-    }
-    if (cmd === 'recurringDelete') {
-      if (!(await ask('删除这个定期账单？', '已记入的账单会保留，之后不再自动记账'))) return;
-      await api('recurring/delete', { id: v });
-      ledger = await api('ledger');
-      draw();
-    }
-    if (cmd === 'ledgerDelete') {
-      if (!(await ask('删除这条记账？', '删除后不可恢复'))) return;
-      await api('ledger/delete', { id: v });
-      ledger = await api('ledger');
-      draw();
-    }
-    if (cmd === 'save') {
-      if (!(await ask('保存并应用设置？', '将对后续通知生效。请确认渠道和接收范围。'))) return;
-      b.disabled = true;
-      s = await api('save', { settings: s });
-      mark(false);
-      draw();
-      toast('设置已保存');
-    }
+
+
+
+
+
+
     if (cmd === 'preview') await showPreview();
-    if (cmd === 'test' || cmd === 'retry') {
-      if (dirty) throw Error('请先保存设置');
-      const test = cmd === 'test';
-      if (
-        !(await ask(
-          test ? '发送测试到 ' + channel + '？' : '重发这条消息？',
-          test ? '将向该渠道发送一条不含车辆信息的消息。' : '将使用当前同名渠道重新发送原始消息，请核对收件人。',
-        ))
-      )
-        return;
-      b.disabled = true;
-      try {
-        await api(cmd, test ? { channel, kind, confirm: true } : { event: Number(v), confirm: true });
-        toast('渠道接口已接收');
-      } finally {
-        await refresh();
-      }
-    }
+
   } catch (err) {
     toast(err.message);
   } finally {
