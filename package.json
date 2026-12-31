@@ -1,6 +1,6 @@
 {
   "name": "teslamate-notifier",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "private": true,
   "description": "TeslaMate → Pushplus 微信通知：单次行程 / 充电开始与完成 / 周报（里程+充电合并）",
   "type": "module",

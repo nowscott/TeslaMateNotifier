@@ -428,54 +428,65 @@ function channels() {
   );
 }
 function routes() {
-  const names = Object.keys(s.channels),
-    global = scope === 'global',
-    map = global ? s.routes : s.cars?.[id]?.routes || {};
-  return (
-    '<section class="box"><div class="between"><h2>接收范围</h2><select id="scope" aria-label="接收范围">' +
-    opts({ global: '全局配置', car: d.car.name }, scope) +
-    '</select></div><p>不勾选“单独设置”时沿用默认配置。启用后不选任何渠道，表示停发该类型。家庭月报只读取全局设置。</p><div class="overflow"><table><thead><tr><th>类型</th><th>单独设置</th>' +
-    names.map((n) => '<th>' + esc(n) + '</th>').join('') +
-    '</tr></thead><tbody>' +
-    ['default', ...d.kinds]
-      .filter((k) => global || k !== 'family')
-      .map((k) => {
-        const always = global && (k === 'default' || k === 'family');
-        const active = always || !!map[k];
-        return (
-          '<tr><td>' +
-          kinds[k] +
-          '</td><td><input type="checkbox" aria-label="' +
-          kinds[k] +
-          '单独设置" data-route="' +
-          k +
-          '" ' +
-          (active ? 'checked' : '') +
-          (always ? ' disabled' : '') +
-          '></td>' +
-          names
-            .map(
-              (n) =>
-                '<td><input type="checkbox" aria-label="' +
-                kinds[k] +
-                ' ' +
-                esc(n) +
-                '" data-route="' +
-                k +
-                '" data-dest="' +
-                esc(n) +
-                '" ' +
-                ((map[k] || []).includes(n) ? 'checked' : '') +
-                (active ? '' : ' disabled') +
-                '></td>',
-            )
-            .join('') +
-          '</tr>'
-        );
-      })
-      .join('') +
-    '</tbody></table></div></section>'
-  );
+  const global = scope === 'global';
+  const local = s.cars?.[id]?.routes ?? {};
+  const map = global ? s.routes : local;
+  const names = Object.keys(s.channels);
+  const label = (n) => (n === s.channels[n]?.type ? drivers[n] : n);
+  const rows = ['default', ...d.kinds]
+    .filter((k) => global || k !== 'family')
+    .map((k) => {
+      const family = k === 'family';
+      const fixed = global && (k === 'default' || family);
+      const active = fixed || map[k] !== undefined;
+      const selected = family
+        ? (s.routes.family ?? [])
+        : (map[k] ?? map.default ?? s.routes[k] ?? s.routes.default);
+      const vehicleOverride = !global || family ? undefined : (local[k] ?? local.default);
+      const effective = vehicleOverride ?? selected;
+      const via = effective.map(label).join('、');
+      const source = family
+        ? '只在全局选择，不沿用默认渠道'
+        : global && k === 'default'
+          ? '未单独设置的类型沿用此行'
+          : active
+            ? '只使用本行选中的渠道'
+            : global
+              ? '沿用全局默认'
+              : local.default
+                ? '沿用本车默认'
+                : k !== 'default' && s.routes[k]
+                  ? '沿用全局的' + kinds[k] + '设置'
+                  : '沿用全局默认';
+      let result = via ? badge(via, 'good') : badge('不发送', 'warn');
+      if (k === 'default') result = badge(via || '无默认渠道');
+      if (['monthly', 'yearly', 'family'].includes(k) && !s.reports?.includes(k))
+        result = badge('未开启') + link('费用与报表', 'page', 6);
+      if (k === 'alert' && !(s.cars?.[id]?.alerts ?? s.alerts)?.length)
+        result = badge('未开启') + link('车辆提醒', 'page', 5);
+      const choices = names
+        .map(
+          (n) => `<label class="check"><input type="checkbox" data-route="${k}" data-dest="${esc(n)}"
+      aria-label="${kinds[k]} ${esc(n)}" ${selected.includes(n) ? 'checked' : ''} ${active ? '' : 'disabled'}>${esc(label(n))}</label>`,
+        )
+        .join('');
+      return `<div class="route-row">
+      <div><strong>${k === 'default' ? (global ? '全局默认' : '本车默认') : kinds[k]}</strong><small>${source}</small></div>
+      <div class="route-options">${fixed ? '' : `<label class="check"><input type="checkbox" data-route="${k}" aria-label="${kinds[k]}单独设置" ${active ? 'checked' : ''}>单独设置</label>`}
+      <div class="chips">${choices}</div></div>
+      <div class="route-result">${result}${vehicleOverride ? '<small>本车设置优先</small>' : ''}</div>
+    </div>`;
+    });
+  return `<section class="box routing">
+    <div class="between"><h2>哪些消息发到哪里？</h2><select id="scope" aria-label="接收范围">${opts({ global: '全局配置', car: '仅 ' + d.car.name }, scope)}</select></div>
+    <div class="tip">灰色勾选表示继承渠道。是否发送请看每行的结果。勾选“单独设置”后，只发到这一行选中的渠道；一个都不选就停发。取消“单独设置”即可恢复默认。</div>
+    <p>例如，只想停发充电开始通知，就在“充电开始”勾选“单独设置”，留空渠道并保存。“充电完成”不受影响。</p>
+    <div class="route-row route-head"><span>消息类型</span><span>接收渠道（可多选）</span><span>${esc(d.car.name)} · ${dirty ? '保存后' : '当前'}结果</span></div>
+    ${rows.join('')}
+    <details><summary>全局配置和本车设置同时存在时，按哪个发送？</summary>
+    <p>按“本车该类型 → 本车默认 → 全局该类型 → 全局默认”的顺序，使用第一项已设置的规则。明确留空也算已设置。家庭月报汇总所有车辆，只使用全局的家庭月报渠道。</p>
+    <p>分配渠道不会自动开启月报、年报、家庭月报或车辆提醒。请在对应页面开启后保存。</p></details>
+  </section>`;
 }
 function rules() {
   const p = { ...s, ...s.cars?.[id] },

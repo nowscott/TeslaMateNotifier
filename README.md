@@ -15,16 +15,16 @@
 从 [Releases](https://github.com/nowscott/TeslaMateNotifier/releases) 获取对应版本的 Compose 文件、环境示例和镜像。无需本地编译。Linux AMD64 和 ARM64 均可用。将下文 Compose 配置中的 `build: .` 替换成以下镜像配置。
 
 ```yaml
-    image: ghcr.io/nowscott/teslamatenotifier:2.0.1
+    image: ghcr.io/nowscott/teslamatenotifier:2.0.2
 ```
 
 若 GHCR 提示需要登录，可以直接从公开 Release 加载对应架构。将 Compose 中的镜像名改为带架构后缀的完整名称，跳过 `docker compose build`。
 
 ```sh
 # ARM64 将两个 amd64 换成 arm64
-curl -fL https://github.com/nowscott/TeslaMateNotifier/releases/download/v2.0.1/TeslaMateNotifier-amd64.tar.gz -o image.tar.gz
+curl -fL https://github.com/nowscott/TeslaMateNotifier/releases/download/v2.0.2/TeslaMateNotifier-amd64.tar.gz -o image.tar.gz
 docker load -i image.tar.gz
-# image: ghcr.io/nowscott/teslamatenotifier:2.0.1-amd64
+# image: ghcr.io/nowscott/teslamatenotifier:2.0.2-amd64
 ```
 
 ## Docker Compose 部署
