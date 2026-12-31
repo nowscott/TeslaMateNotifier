@@ -16,6 +16,7 @@ async function buildTrip(trip: TripRow, format?: MessageFormat): Promise<Outgoin
   const msg = await ((format ?? config.messages.format) === 'html'
     ? buildTripHtmlMessage(trip)
     : buildTripMessage(trip));
+  if (msg.template === 'html') msg.markdown = (await buildTripMessage(trip)).content;
   return append(msg, await tripDetails(trip));
 }
 

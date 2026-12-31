@@ -126,8 +126,8 @@ export async function buildTripHtmlMessage(t: TripRow): Promise<OutgoingMessage>
     let rows = '';
     if (t.startRange > 0 && t.endRange > 0) {
       const dRange = t.startRange - t.endRange;
-      const rsign = dRange > 0 ? '−' : dRange < 0 ? '+' : '';
-      rows += `<div style="font-size:13px;color:inherit;opacity:0.85;margin-top:3px;">表显续航 <b style="opacity:1;">${f0(t.startRange)} → ${f0(t.endRange)} km</b>（${rsign}${f0(Math.abs(dRange))} km）</div>`;
+      const rsign = Math.abs(dRange)<0.05?'':dRange>0?'−':'+';
+      rows += `<div style="font-size:13px;color:inherit;opacity:0.85;margin-top:3px;">表显续航 <b style="opacity:1;">${f1(t.startRange)} → ${f1(t.endRange)} km</b>（${rsign}${f1(Math.abs(dRange))} km）</div>`;
       const parts3: string[] = [`实际行驶 <b>${f1(km)} km</b>`];
       if (dRange > 0 && km > 0) {
         const rate = (km / dRange) * 100;
@@ -190,7 +190,7 @@ export async function buildTripHtmlMessage(t: TripRow): Promise<OutgoingMessage>
     endLabel: head(end),
     waypoints: landmarks.map((l) => ({ frac: l.frac, label: head(l.label) })),
   });
-  if (mapHtml) parts.push(mapHtml);
+  if (mapHtml) parts.push('<!--route-->'+mapHtml+'<!--endroute-->');
   if (landmarks.length) {
     const chain = [head(start), ...landmarks.map((l) => head(l.label)), head(end)];
     parts.push(

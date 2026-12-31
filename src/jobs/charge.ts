@@ -15,12 +15,14 @@ async function buildStart(r: ChargeRow, format?: MessageFormat): Promise<Outgoin
   const msg = await ((format ?? config.messages.format) === 'html'
     ? buildChargeStartHtmlMessage(r)
     : buildChargeStartMessage(r));
+  if (msg.template === 'html') msg.markdown = (await buildChargeStartMessage(r)).content;
   return append(msg, await chargeDetails(r));
 }
 async function buildEnd(r: ChargeRow, format?: MessageFormat): Promise<OutgoingMessage> {
   const msg = await ((format ?? config.messages.format) === 'html'
     ? buildChargeEndHtmlMessage(r)
     : buildChargeEndMessage(r));
+  if (msg.template === 'html') msg.markdown = (await buildChargeEndMessage(r)).content;
   return append(msg, await chargeDetails(r));
 }
 
@@ -74,4 +76,12 @@ export async function previewLatestCharge(carId: number, format?: MessageFormat)
   if (!id) return null;
   const row = await fetchCharge(id, carId);
   return row ? buildEnd(row, format) : null;
+}
+
+export async function previewStart(carId: number) {
+  const id = (await openChargeIds(0, carId)).at(-1) ?? (await maxEndedChargeId(carId));
+  const row = id ? await fetchCharge(id, carId) : null;
+  if (!row) return null;
+  if (row.ended) return buildChargeStartHtmlMessage(row);
+  return buildStart(row);
 }

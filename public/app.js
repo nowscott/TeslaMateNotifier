@@ -1,0 +1,805 @@
+'use strict';
+const $ = (id) => document.getElementById(id);
+const esc = (v) =>
+  String(v ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+const pages = ['用车概览', '消息预览', '推送记录', '推送渠道', '消息分配', '车辆提醒', '费用与报表', '系统状态'];
+const paths = [
+  'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+  'M2 12Q12 -2 22 12Q12 26 2 12 M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0',
+  'M3 4v6h6 M4 9a9 9 0 1 1 0 7 M12 7v5l4 2',
+  'M3 10L21 3L14 21L11 13Z M11 13L21 3',
+  'M5 4v12a4 4 0 0 0 4 4h11 M5 8h15 M17 5l3 3-3 3 M17 17l3 3-3 3',
+  'M4 17h16l-2-4V9a6 6 0 0 0-12 0v4z M10 21h4',
+  'M4 3h16v18H4z M8 8h8 M8 12h8 M8 16h4',
+  'M2 12h5l3-8 4 16 3-8h5',
+];
+const icon = (i) =>
+  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="' +
+  paths[i] +
+  '"/></svg>';
+const drivers = {
+  pushplus: 'PushPlus',
+  bark: 'Bark',
+  telegram: 'Telegram',
+  wecom: '企业微信',
+  dingtalk: '钉钉',
+  feishu: '飞书',
+  serverchan: 'Server 酱',
+  webhook: 'Webhook',
+};
+const kinds = {
+  default: '默认',
+  trip: '行程结束',
+  start: '充电开始',
+  charge: '充电完成',
+  weekly: '周报',
+  monthly: '月报',
+  yearly: '年报',
+  family: '家庭月报',
+  alert: '车辆提醒',
+  test: '连通测试',
+};
+const ruleNames = {
+  low: '低电量',
+  drain: '停车掉电',
+  interrupted: '充电中断',
+  unlock: '长时间未锁车',
+  windows: '车窗未关',
+  home: '到家低电量未插枪',
+  tires: '胎压异常',
+  awake: '停车持续在线',
+};
+const $c = $('content');
+let token = sessionStorage.getItem('session') || '',
+  page = 0,
+  d,
+  s,
+  id = 0,
+  dirty = false,
+  toastTimer,
+  kind = 'trip',
+  drive = 0,
+  channel = '',
+  style = '',
+  scope = 'global',
+  seq = 0;
+if (location.hash.startsWith('#access=')) {
+  token = location.hash.slice(8);
+  history.replaceState(null, '', location.pathname);
+}
+function toast(str) {
+  clearTimeout(toastTimer);
+  $('toast').textContent = str;
+  $('toast').hidden = false;
+  toastTimer = setTimeout(() => ($('toast').hidden = true), 3800);
+}
+async function api(path, data = {}) {
+  const response = await fetch('/api/' + path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    body: JSON.stringify(data),
+  });
+  const result = await response.json();
+  if (response.status === 401) {
+    $('shell').hidden = true;
+    $('login').hidden = false;
+    sessionStorage.removeItem('session');
+    $('error').textContent = result.error;
+  }
+  if (!response.ok) throw Error(result.error);
+  return result;
+}
+function ask(q, detail) {
+  $('question').textContent = q;
+  $('detail').textContent = detail;
+  const dlg = $('confirm');
+  dlg.returnValue = '';
+  dlg.showModal();
+  $('yes').onclick = () => dlg.close('yes');
+  $('cancel').onclick = () => dlg.close('');
+  return new Promise((resolve) => (dlg.onclose = () => resolve(dlg.returnValue === 'yes')));
+}
+const badge = (label, cls = '') => '<span class="badge ' + cls + '">' + esc(label) + '</span>';
+const num = (n, dec = 1) => (n == null ? '—' : Number(n).toFixed(dec));
+const stamp = (ts) =>
+  ts ? new Date(ts).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) : '暂无记录';
+const kv = (k, v) => '<div class="kv"><span>' + esc(k) + '</span><strong>' + esc(v) + '</strong></div>';
+const box = (title, body, cls = '') =>
+  '<section class="box ' + cls + '"><h2>' + esc(title) + '</h2>' + body + '</section>';
+const opts = (obj, selected) =>
+  Object.entries(obj)
+    .map(
+      ([k, v]) =>
+        '<option value="' +
+        esc(k) +
+        '" ' +
+        (String(selected) === k ? 'selected' : '') +
+        '>' +
+        esc(v) +
+        '</option>',
+    )
+    .join('');
+const select = (label, name, obj, sel) =>
+  '<label class="field"><span>' +
+  esc(label) +
+  '</span><select id="' +
+  esc(name) +
+  '">' +
+  opts(obj, sel) +
+  '</select></label>';
+const field = (label, name, value, placeholder = '', type = 'text', wide = false) =>
+  '<label class="field ' +
+  (wide ? 'wide' : '') +
+  '"><span>' +
+  esc(label) +
+  '</span><input autocomplete="off" data-field="' +
+  esc(name) +
+  '" type="' +
+  type +
+  '" ' +
+  (type === 'number' ? 'step="any" min="0"' : '') +
+  ' value="' +
+  esc(value) +
+  '" placeholder="' +
+  esc(placeholder) +
+  '"></label>';
+const check = (label, name, yes) =>
+  '<label class="check"><input type="checkbox" data-field="' +
+  esc(name) +
+  '" ' +
+  (yes ? 'checked' : '') +
+  '>' +
+  esc(label) +
+  '</label>';
+const link = (label, cmd, val = '') =>
+  '<button class="link" data-cmd="' + cmd + '" data-val="' + esc(val) + '">' + esc(label) + '</button>';
+const empty = (t) => '<div class="empty">' + esc(t) + '</div>';
+const online = () => Date.now() - d.heartbeat < 240000;
+function mark(flag = true) {
+  dirty = flag;
+  $('dirty').textContent = flag ? '有未保存的修改' : '';
+  $('save').hidden = !flag;
+}
+function events(items) {
+  return (
+    items
+      .map(
+        (e) =>
+          '<div class="row"><div class="circle">' +
+          icon(3) +
+          '</div><div class="grow"><strong>' +
+          esc(e.title) +
+          '</strong><small>' +
+          esc(stamp(e.ts) + ' · ' + e.channel + ' · ' + kinds[e.kind]) +
+          '</small>' +
+          (e.error ? '<small class="bad">' + esc(e.error) + '</small>' : '') +
+          '</div>' +
+          badge(e.status === 'accepted' ? '接口已接收' : '失败', e.status === 'accepted' ? 'good' : 'failed') +
+          (e.retry ? link('重发', 'retry', e.id) : '') +
+          '</div>',
+      )
+      .join('') || empty('还没有推送记录')
+  );
+}
+function dashboard() {
+  const m = d.trips,
+    c = d.charging,
+    p = d.pos,
+    peak = Math.max(1, ...d.daily.map((x) => x.km));
+  const metric = (title, v, u, sub) =>
+    '<div class="box"><p>' +
+    title +
+    '</p><div class="num">' +
+    v +
+    '<small>' +
+    u +
+    '</small></div><small>' +
+    esc(sub) +
+    '</small></div>';
+  const chart = d.daily
+    .map(
+      ({ d: day, km }) =>
+        '<div class="col" title="' +
+        day +
+        ' · ' +
+        num(km) +
+        ' km">' +
+        (km ? '<b>' + num(km, 0) + '</b>' : '') +
+        '<i style="height:' +
+        (km / peak) * 100 +
+        '%"></i><small>' +
+        day.slice(-2) +
+        '</small></div>',
+    )
+    .join('');
+  const state =
+    { offline: '离线', online: '在线', asleep: '休眠', charging: '充电中', driving: '行驶中' }[
+      d.mqtt.fields.state || d.state
+    ] || '暂无数据';
+  return (
+    '<div class="stats">' +
+    metric('本月行驶', num(m.km), 'km', m.n + ' 次行程') +
+    metric('本月驾驶', num(m.minutes / 60), '小时', m.minutes + ' 分钟') +
+    metric('本月充电', num(c.kwh), 'kWh', c.n + ' 次充电') +
+    metric('已记充电费用', c.costed ? num(c.cost, 2) : '—', '元', c.costed + ' / ' + c.n + ' 次有费用记录') +
+    '</div>' +
+    '<div class="split"><section class="box chartbox"><div class="between"><h2>近 14 天里程</h2><small>单位 km</small></div><p>' +
+    d.daily[0].d.slice(5) +
+    ' 至 ' +
+    d.daily.at(-1).d.slice(5) +
+    ' · 共 ' +
+    num(d.daily.reduce((n, v) => n + v.km, 0)) +
+    ' km</p><div class="chart">' +
+    chart +
+    '</div></section>' +
+    '<section class="box dark"><div class="between"><h2>' +
+    esc(d.car.name) +
+    '</h2>' +
+    badge(state) +
+    '</div><p>最近采样 · ' +
+    esc(p?.updatedAt || '暂无记录') +
+    '</p><div class="num">' +
+    num(p?.battery, 0) +
+    '<small>% 电量</small></div><div class="battery"><div style="width:' +
+    Math.min(100, Math.max(0, p?.battery || 0)) +
+    '%"></div></div><div class="between"><div><small>表显续航</small><b>' +
+    num(p?.rangeKm, 0) +
+    ' km</b></div><div><small>总里程</small><b>' +
+    num(p?.odometer, 0) +
+    ' km</b></div></div></section></div>' +
+    '<div class="split">' +
+    box(
+      '最近行程',
+      d.recent
+        .slice(0, 5)
+        .map(
+          (x) =>
+            '<div class="row"><span class="circle">' +
+            icon(3) +
+            '</span><div class="grow"><strong>' +
+            esc(x.stamp) +
+            '</strong><small>行程 #' +
+            x.id +
+            '</small></div><b>' +
+            num(x.km) +
+            ' km</b><small>' +
+            x.minutes +
+            ' 分</small>' +
+            link('预览', 'drive', x.id) +
+            '</div>',
+        )
+        .join('') || empty('暂无行程'),
+    ) +
+    '<section class="box"><div class="between"><h2>通知服务</h2>' +
+    badge(online() ? '运行正常' : '轮询异常', online() ? 'good' : 'warn') +
+    '</div>' +
+    kv('MQTT', d.mqtt.connected ? '已连接' : '未连接') +
+    kv('已配置渠道', Object.keys(s.channels).length + ' 个') +
+    kv('最近轮询', stamp(d.heartbeat).split(' ').at(-1)) +
+    '<div class="row">' +
+    link('查看推送记录', 'page', 2) +
+    link('管理推送渠道', 'page', 3) +
+    '</div></section></div>'
+  );
+}
+function preview() {
+  const list = Object.fromEntries(Object.entries(s.channels).map(([k, c]) => [k, k + ' · ' + drivers[c.type]]));
+  for (const key of d.drivers) list['demo:' + key] = '模拟 · ' + drivers[key];
+  if (!list[channel]) channel = Object.keys(list)[0];
+  return (
+    '<div class="preview"><div class="stack">' +
+    box(
+      '预览设置',
+      '<div class="stack" style="margin-top:18px">' +
+        select('消息类型', 'kind', Object.fromEntries(d.kinds.map((k) => [k, kinds[k]])), kind) +
+        select('渠道 · 模拟项无需凭据', 'channel', list, channel) +
+        select(
+          '样式 · 仅影响预览',
+          'style',
+          {
+            '': '默认设置',
+            compact: '精简摘要',
+            text: '纯文本',
+            ...(channel === 'demo:pushplus' || s.channels[channel]?.type === 'pushplus'
+              ? { markdown: 'Markdown' }
+              : {}),
+          },
+          style,
+        ) +
+        (kind === 'trip'
+          ? select(
+              '行程',
+              'drive',
+              Object.fromEntries(d.recent.map((r) => [r.id, r.stamp + ' · ' + num(r.km) + ' km']).reverse()),
+              drive || d.recent[0]?.id,
+            )
+          : '') +
+        '<button class="primary" data-cmd="preview">生成预览</button><button data-cmd="test">发送无车辆数据的测试消息</button></div>',
+    ) +
+    '<div class="tip">预览不会发送通知。图文为浏览器模拟，客户端可能过滤样式。' +
+    (d.external ? '面板只读取已有地名缓存，实际推送可能补充地标。' : '') +
+    '</div><div id="budget"></div></div><div class="screen"><div class="phone" id="phone">' +
+    empty('正在生成…') +
+    '</div></div></div>'
+  );
+}
+async function showPreview() {
+  const test = document.querySelector('[data-cmd="test"]');
+  if (test) test.hidden = channel.startsWith('demo:');
+  const current = ++seq;
+  const phone = $('phone');
+  if (!phone) return;
+  phone.innerHTML = empty('正在生成…');
+  $('budget').innerHTML = '';
+  try {
+    const r = await api('preview', {
+      id,
+      kind,
+      channel,
+      drive,
+      style,
+      demo: channel.startsWith('demo:') ? channel.slice(5) : null,
+    });
+    if (current !== seq || !phone.isConnected) return;
+    $('budget').innerHTML = box(
+      '渠道适配',
+      kv('格式', r.format) +
+        kv('正文用量', r.size + (r.limit ? ' / ' + r.limit : '') + ' ' + r.unit) +
+        (r.notes.length ? '<div class="tip alert">' + esc(r.notes.join(' · ')) + '</div>' : '') +
+        '<details><summary>查看请求正文（不含凭据）</summary><pre>' +
+        esc(JSON.stringify(r.body, null, 2)) +
+        '</pre></details>',
+    );
+    phone.innerHTML =
+      '<div class="between"><small>' +
+      esc(drivers[s.channels[channel]?.type || channel.slice(5)]) +
+      '</small>' +
+      badge(r.format, 'good') +
+      '</div><h3>' +
+      esc(r.title) +
+      '</h3>';
+    if (r.format === 'html') {
+      const iframe = document.createElement('iframe');
+      iframe.setAttribute('sandbox', '');
+      iframe.title = 'HTML 消息预览';
+      iframe.srcdoc =
+        '<meta charset="utf-8"><style>body{margin:0;font:14px -apple-system,sans-serif;color:#172b36;overflow-wrap:anywhere}a{pointer-events:none}</style>' +
+        r.content;
+      phone.append(iframe);
+    } else phone.innerHTML += '<pre>' + esc(r.content) + '</pre>';
+  } catch (e) {
+    phone.innerHTML = empty(e.message);
+  }
+}
+function channels() {
+  return (
+    '<div class="box"><div class="between"><h2>添加渠道</h2><div class="actions"><select id="newtype" aria-label="渠道类型">' +
+    opts(drivers, 'bark') +
+    '</select><button data-cmd="add">＋ 添加</button></div></div><p>每个渠道对应一个收件人或机器人。新增后请在消息分配中选择接收类型。密钥和地址留在服务器，用 •••• 占位。</p></div>' +
+    Object.entries(s.channels)
+      .map(([name, c]) => {
+        const tokenName = { pushplus: 'Token', bark: '设备 Key', serverchan: 'SendKey', telegram: 'Bot Token' }[
+          c.type
+        ];
+        const styles = { auto: '渠道默认' };
+        if (c.type === 'pushplus')
+          Object.assign(styles, { compact: '简洁 HTML', markdown: 'Markdown', text: '纯文本' });
+        else Object.assign(styles, { compact: '六行摘要', text: '纯文本' });
+        return (
+          '<section class="box" data-name="' +
+          esc(name) +
+          '"><div class="between"><h2>' +
+          esc(drivers[c.type]) +
+          ' · ' +
+          esc(name) +
+          '</h2>' +
+          link('删除', 'remove', name) +
+          '</div><div class="formgrid">' +
+          (tokenName
+            ? field(
+                tokenName,
+                'token',
+                c.token,
+                c.type === 'pushplus' ? '留空使用挂载的令牌文件' : '填写后保存',
+                'password',
+              )
+            : '') +
+          (c.type === 'telegram' ? field('Chat ID', 'chatId', c.chatId) : '') +
+          field('接口地址', 'url', c.url, tokenName ? '可选，默认官方接口' : '完整 Webhook 地址', 'password') +
+          '<label class="field"><span>消息样式</span><select data-field="style">' +
+          opts(styles, c.style || 'auto') +
+          '</select></label>' +
+          field('标题前缀', 'prefix', c.prefix, '可选，最多 35 字符') +
+          field('附加文字', 'footer', c.footer, '可选，最多 500 字符') +
+          (c.type === 'pushplus'
+            ? check('隐藏路线图', 'hideMap', c.hideMap) +
+              field('卡片强调色', 'accent', c.accent || '#2563eb', '', 'color')
+            : '') +
+          (c.type === 'bark' ? field('提示音', 'sound', c.sound) : '') +
+          '</div></section>'
+        );
+      })
+      .join('')
+  );
+}
+function routes() {
+  const names = Object.keys(s.channels),
+    global = scope === 'global',
+    map = global ? s.routes : s.cars?.[id]?.routes || {};
+  return (
+    '<section class="box"><div class="between"><h2>接收范围</h2><select id="scope" aria-label="接收范围">' +
+    opts({ global: '全局配置', car: d.car.name }, scope) +
+    '</select></div><p>不勾选“单独设置”时沿用默认配置。启用后不选任何渠道，表示停发该类型。家庭月报只读取全局设置。</p><div class="overflow"><table><thead><tr><th>类型</th><th>单独设置</th>' +
+    names.map((n) => '<th>' + esc(n) + '</th>').join('') +
+    '</tr></thead><tbody>' +
+    ['default', ...d.kinds]
+      .filter((k) => global || k !== 'family')
+      .map((k) => {
+        const always = global && (k === 'default' || k === 'family');
+        const active = always || !!map[k];
+        return (
+          '<tr><td>' +
+          kinds[k] +
+          '</td><td><input type="checkbox" aria-label="' +
+          kinds[k] +
+          '单独设置" data-route="' +
+          k +
+          '" ' +
+          (active ? 'checked' : '') +
+          (always ? ' disabled' : '') +
+          '></td>' +
+          names
+            .map(
+              (n) =>
+                '<td><input type="checkbox" aria-label="' +
+                kinds[k] +
+                ' ' +
+                esc(n) +
+                '" data-route="' +
+                k +
+                '" data-dest="' +
+                esc(n) +
+                '" ' +
+                ((map[k] || []).includes(n) ? 'checked' : '') +
+                (active ? '' : ' disabled') +
+                '></td>',
+            )
+            .join('') +
+          '</tr>'
+        );
+      })
+      .join('') +
+    '</tbody></table></div></section>'
+  );
+}
+function rules() {
+  const p = { ...s, ...s.cars?.[id] },
+    live = d.mqtt;
+  return (
+    '<div class="tip ' +
+    (live.connected ? '' : 'alert') +
+    '">' +
+    (live.connected ? '已连接 MQTT。' : 'MQTT 未连接，实时车窗、车锁和充电中断判断不可用。') +
+    ' 数据超过 15 分钟或车辆离线时暂停判断。每种异常持续期间仅提醒一次。</div>' +
+    box(
+      '启用提醒 · ' + d.car.name,
+      '<div class="rules">' +
+        Object.entries(ruleNames)
+          .map(([k, n]) => check(n, 'alert:' + k, p.alerts?.includes(k)))
+          .join('') +
+        '</div><p>使用消息分配中的“车辆提醒”渠道。车窗与车锁提醒需要确认车内无人。胎压默认只采用车辆发出的警告。</p>',
+    ) +
+    box(
+      '提醒阈值',
+      '<div class="formgrid">' +
+        [
+          ['低电量（%）', 'low', 20],
+          ['停车掉电（百分点）', 'drain', 5],
+          ['停车后等待（分钟）', 'delay', 10],
+          ['持续在线（分钟）', 'awake', 120],
+          ['自定义胎压下限（bar）', 'tire', '可选'],
+          ['家庭电子围栏', 'home', '家'],
+        ]
+          .map(([l, k, v]) => field(l, k, p[k], v, k === 'home' ? 'text' : 'number'))
+          .join('') +
+        '</div>',
+    )
+  );
+}
+function costs() {
+  const p = { ...s, ...s.cars?.[id] };
+  return (
+    box(
+      '自动报告 · 全部车辆',
+      '<div class="chips" style="margin:16px 0">' +
+        ['monthly', 'yearly', 'family']
+          .map((k) => check(kinds[k], 'report:' + k, s.reports?.includes(k)))
+          .join('') +
+        '</div><p>月报与家庭汇总每月 1 日 08:00，年报每年 1 月 1 日 08:00。周报在周' +
+        (d.weekly.full ? '一' : '日') +
+        ' ' +
+        d.weekly.time +
+        ' 发送。</p>',
+    ) +
+    box(
+      '费用与车辆参数 · ' + d.car.name,
+      '<div class="formgrid">' +
+        field(
+          '电价（元/kWh） · 填一个单价，或从 0 时开始填 24 个小时电价',
+          'prices',
+          p.prices?.join(', '),
+          '用逗号分隔',
+          'text',
+          true,
+        ) +
+        [
+          ['对比油耗（L/100 km）', 'fuelPer100'],
+          ['油价（元/L）', 'fuelPrice'],
+          ['可用容量（kWh）', 'capacity'],
+          ['充电目标（%）', 'target'],
+          ['家 · 电子围栏', 'home'],
+          ['工作地点 · 电子围栏', 'work'],
+        ]
+          .map(([label, k]) => field(label, k, p[k], '可选', ['home', 'work'].includes(k) ? 'text' : 'number'))
+          .join('') +
+        '</div>',
+    ) +
+    '<div class="tip">能耗按功率采样估算。充电费用优先使用 TeslaMate 记录。车辆目标优先读取 MQTT，这里的参数只用于估算，不控制车辆。</div>'
+  );
+}
+function status() {
+  const f = d.mqtt.fields;
+  const bool = (k, yes, no) => (f[k] === 'true' ? yes : f[k] === 'false' ? no : '暂无数据');
+  return (
+    '<div class="grid">' +
+    box(
+      '运行状态',
+      kv('版本', 'v' + d.version) +
+        kv('通知轮询', online() ? '正常' : '请检查日志') +
+        kv('最近成功', stamp(d.heartbeat)) +
+        kv('数据库', '已连接') +
+        kv('MQTT', d.mqtt.connected ? '已连接' : d.mqtt.configured ? '未连接' : '未配置') +
+        kv('外部地名查询', d.external ? '开启' : '关闭') +
+        kv('最短行程', d.minTrip + ' km') +
+        '<a target="_blank" rel="noreferrer" href="https://github.com/nowscott/TeslaMateNotifier/releases">查看 GitHub 版本记录 ↗</a>',
+    ) +
+    box(
+      '最近上报 · ' + d.car.name,
+      kv('车辆状态', f.state || d.state || '暂无数据') +
+        kv('车锁', bool('locked', '已锁', '未锁')) +
+        kv('车窗', bool('windows_open', '有开启', '已关闭')) +
+        kv('插枪', bool('plugged_in', '已连接', '未连接')) +
+        kv('充电状态', f.charging_state || '暂无数据') +
+        kv('目标电量', f.charge_limit_soc ? f.charge_limit_soc + '%' : '暂无数据') +
+        kv('上次采样', d.pos?.updatedAt || '暂无记录'),
+    ) +
+    '</div><p>离线或休眠时数据可能滞后，请以车辆实际状态为准。</p>'
+  );
+}
+function draw() {
+  $('heading').textContent = pages[page];
+  $('crumb').textContent = [
+    'OVERVIEW',
+    'PREVIEW',
+    'HISTORY',
+    'CHANNELS',
+    'ROUTING',
+    'ALERTS',
+    'REPORTS',
+    'SYSTEM',
+  ][page];
+  $('nav').innerHTML = pages
+    .map(
+      (n, i) =>
+        '<button data-cmd="page" data-val="' +
+        i +
+        '" class="' +
+        (i === page ? 'selected' : '') +
+        '">' +
+        icon(i) +
+        n +
+        '</button>',
+    )
+    .join('');
+  $('version').textContent = 'v' + d.version;
+  $('clock').textContent = '更新于 ' + stamp(Date.now());
+  $('car').innerHTML = opts(Object.fromEntries(d.list.map((x) => [x.id, x.name])), id);
+  $c.innerHTML = !d.car
+    ? empty('尚未绑定车辆')
+    : [
+        dashboard,
+        preview,
+        () => box('最近 100 条 · 全部车辆', events(d.events)),
+        channels,
+        routes,
+        rules,
+        costs,
+        status,
+      ][page]();
+  if (page === 1 && d.car) showPreview();
+  $('nav').querySelector('.selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+async function refresh(next = id) {
+  const status = await api('status', { id: next });
+  d = status;
+  s = d.settings;
+  id = d.car?.id || 0;
+  mark(false);
+  drive = d.recent?.[0]?.id || 0;
+  $('shell').hidden = false;
+  $('login').hidden = true;
+  sessionStorage.setItem('session', token);
+  $('key').value = '';
+  draw();
+}
+function profile() {
+  return ((s.cars ??= {})[id] ??= {});
+}
+function toggle(arr, k, yes) {
+  return yes ? [...new Set([...(arr || []), k])] : (arr || []).filter((x) => x !== k);
+}
+$c.addEventListener('input', (e) => {
+  const el = e.target,
+    field = el.dataset.field;
+  if (!field) return;
+  const [type, k] = field.split(':');
+  if (type === 'alert') {
+    const p = profile();
+    p.alerts = toggle(p.alerts ?? s.alerts, k, el.checked);
+  } else if (type === 'report') s.reports = toggle(s.reports, k, el.checked);
+  else {
+    const p = page === 3 ? s.channels[el.closest('[data-name]').dataset.name] : profile();
+    if (el.type === 'checkbox') p[field] = el.checked;
+    else if (el.value === '') delete p[field];
+    else if (field === 'prices')
+      p.prices = el.value
+        .trim()
+        .split(/[,，\s]+/)
+        .map(Number);
+    else p[field] = el.type === 'number' ? Number(el.value) : el.value;
+  }
+  mark();
+});
+$c.addEventListener('change', (e) => {
+  const el = e.target,
+    k = el.dataset.route,
+    n = el.dataset.dest;
+  if (k) {
+    const map = scope === 'global' ? s.routes : (profile().routes ??= {});
+    if (n) map[k] = toggle(map[k], n, el.checked);
+    else if (el.checked) map[k] = [];
+    else delete map[k];
+    mark();
+    draw();
+    return;
+  }
+  if (el.id === 'kind') {
+    kind = el.value;
+    draw();
+  }
+  if (el.id === 'scope') {
+    scope = el.value;
+    draw();
+  }
+  if (el.id === 'channel') {
+    channel = el.value;
+    style = '';
+    draw();
+  }
+  if (el.id === 'style') {
+    style = el.value;
+    showPreview();
+  }
+  if (el.id === 'drive') {
+    drive = Number(el.value);
+    showPreview();
+  }
+});
+function reset() {
+  sessionStorage.removeItem('session');
+  mark(false);
+  location.reload();
+}
+async function discard() {
+  return !dirty || (await ask('放弃未保存的修改？', '将重新读取服务器配置。'));
+}
+$('car').onchange = async (e) => {
+  const next = e.target.value;
+  if (await discard()) await refresh(next);
+  else e.target.value = id;
+};
+$('loginForm').onsubmit = async (e) => {
+  e.preventDefault();
+  token = $('key').value.trim();
+  try {
+    await refresh();
+  } catch (err) {
+    $('error').textContent = err.message;
+  }
+};
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('button');
+  if (!b || b.closest('dialog') || b.closest('form')) return;
+  const cmd = b.dataset.cmd || b.id,
+    v = b.dataset.val;
+  try {
+    if (cmd === 'page' || cmd === 'drive') {
+      if (dirty && [1, 2].includes(Number(v)) && cmd === 'page') {
+        toast('请先保存设置或刷新放弃修改');
+        return;
+      }
+      if (cmd === 'drive') {
+        if (dirty) throw Error('请先保存设置');
+        kind = 'trip';
+        drive = Number(v);
+        page = 1;
+      } else page = Number(v);
+      draw();
+      window.scrollTo(0, 0);
+    }
+    if (cmd === 'exit' && (await discard())) reset();
+    if (cmd === 'refresh' && (await discard())) await refresh();
+    if (cmd === 'add') {
+      const type = $('newtype').value;
+      let name = type,
+        i = 1;
+      while (s.channels[name]) name = type + ++i;
+      s.channels[name] = { type };
+      mark();
+      draw();
+      $c.lastElementChild.scrollIntoView({ block: 'center' });
+    }
+    if (cmd === 'remove') {
+      if (Object.keys(s.channels).length === 1) throw Error('至少保留一个渠道');
+      if (!(await ask('删除 ' + v + '？', '保存后，该渠道将从全部车辆的接收范围中移除。'))) return;
+      delete s.channels[v];
+      for (const item of [s, ...Object.values(s.cars || {})])
+        for (const [k, a] of Object.entries(item.routes || {})) item.routes[k] = a.filter((n) => n !== v);
+      mark();
+      draw();
+    }
+    if (cmd === 'save') {
+      if (!(await ask('保存并应用设置？', '将对后续通知生效。请确认渠道和接收范围。'))) return;
+      b.disabled = true;
+      s = await api('save', { settings: s });
+      mark(false);
+      draw();
+      toast('设置已保存');
+    }
+    if (cmd === 'preview') await showPreview();
+    if (cmd === 'test' || cmd === 'retry') {
+      if (dirty) throw Error('请先保存设置');
+      const test = cmd === 'test';
+      if (
+        !(await ask(
+          test ? '发送测试到 ' + channel + '？' : '重发这条消息？',
+          test ? '将向该渠道发送一条不含车辆信息的消息。' : '将使用当前同名渠道重新发送原始消息，请核对收件人。',
+        ))
+      )
+        return;
+      b.disabled = true;
+      try {
+        await api(cmd, test ? { channel, kind, confirm: true } : { event: Number(v), confirm: true });
+        toast('渠道接口已接收');
+      } finally {
+        await refresh();
+      }
+    }
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    b.disabled = false;
+  }
+});
+window.addEventListener('beforeunload', (e) => {
+  if (dirty) {
+    e.preventDefault();
+    e.returnValue = true;
+  }
+});
+if (token) refresh().catch((e) => ($('error').textContent = e.message));

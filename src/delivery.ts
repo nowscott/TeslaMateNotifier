@@ -1,15 +1,45 @@
-import { readFileSync } from 'node:fs';
+import { render } from './channel.js';
+import { history, quota } from './history.js';
+import { existsSync, mkdirSync, writeFileSync, renameSync, readFileSync } from 'node:fs';
 import { config } from './config.js';
 import { getToken } from './pushplus.js';
 import type { OutgoingMessage } from './messages/types.js';
 import type { StateStore } from './state.js';
 
-export const kinds = ['trip', 'start', 'charge', 'weekly', 'monthly', 'yearly', 'family'] as const;
+export const kinds = ['trip', 'start', 'charge', 'weekly', 'monthly', 'yearly', 'family', 'alert'] as const;
 export type Kind = (typeof kinds)[number];
-const drivers = ['pushplus', 'bark', 'telegram', 'wecom', 'dingtalk', 'feishu', 'serverchan', 'webhook'] as const;
-type Target = { type: (typeof drivers)[number]; url?: string; token?: string; chatId?: string };
+export const drivers = [
+  'pushplus',
+  'bark',
+  'telegram',
+  'wecom',
+  'dingtalk',
+  'feishu',
+  'serverchan',
+  'webhook',
+] as const;
+export type Target = {
+  style?: 'auto' | 'compact' | 'text' | 'markdown';
+  prefix?: string;
+  footer?: string;
+  hideMap?: boolean;
+  accent?: string;
+  sound?: string;
+  type: (typeof drivers)[number];
+  url?: string;
+  token?: string;
+  chatId?: string;
+};
 type Routes = Partial<Record<Kind | 'default', string[]>>;
+export const alertNames = ['low', 'drain', 'interrupted', 'unlock', 'windows', 'home', 'tires', 'awake'] as const;
+export type Rule = (typeof alertNames)[number];
 export interface Profile {
+  alerts?: Rule[];
+  low?: number;
+  drain?: number;
+  delay?: number;
+  awake?: number;
+  tire?: number;
   routes?: Routes;
   prices?: number[];
   target?: number;
@@ -19,12 +49,14 @@ export interface Profile {
   home?: string;
   work?: string;
 }
-interface Settings extends Profile {
+export interface Settings extends Profile {
   channels?: Record<string, Target>;
   cars?: Record<string, Profile>;
   reports?: ('monthly' | 'yearly' | 'family')[];
 }
+const file = config.dataDir + '/panel.json';
 function readSettings(): Settings {
+  if (existsSync(file)) return JSON.parse(readFileSync(file, 'utf8'));
   if (!process.env.SETTINGS_FILE) return {};
   const raw = readFileSync(process.env.SETTINGS_FILE, 'utf8');
   try {
@@ -33,9 +65,9 @@ function readSettings(): Settings {
     throw Error('SETTINGS_FILE 不是有效 JSON');
   }
 }
-const settings = readSettings();
-export const reports = settings.reports ?? [];
-const channels: Record<string, Target> = settings.channels ?? { pushplus: { type: 'pushplus' } };
+export let settings = readSettings();
+export let reports = settings.reports ?? [];
+export let channels: Record<string, Target> = settings.channels ?? { pushplus: { type: 'pushplus' } };
 export function profile(id: number): Profile {
   return { ...settings, ...settings.cars?.[id] };
 }
@@ -50,93 +82,126 @@ export function recipients(id: number, kind: Kind): string[] {
     (settings.channels ? [] : ['pushplus'])
   );
 }
-if (settings.channels && !settings.routes?.default)
-  throw Error('自定义渠道必须显式配置 routes.default，可设为空数组');
-if (reports.includes('family') && !settings.routes?.family?.length) throw Error('需要指定 routes.family');
-for (const [name, c] of Object.entries(channels)) {
-  if (!drivers.includes(c.type) || !/^[\w-]+$/.test(name)) throw Error('无效渠道名称或类型');
-  if (['telegram', 'serverchan', 'bark'].includes(c.type) && !c.token) throw Error(name + ' 缺少 token');
-  if (c.type === 'telegram' && !c.chatId) throw Error(name + ' 缺少 chatId');
-  if (c.url || ['wecom', 'dingtalk', 'feishu', 'webhook'].includes(c.type)) {
-    if (!c.url || !URL.canParse(c.url) || !/^https?:\/\//.test(c.url)) throw Error(name + ' 缺少 HTTP URL');
-  }
-}
-if (
-  !Object.keys(channels).length ||
-  !Array.isArray(reports) ||
-  reports.some((x) => !['monthly', 'yearly', 'family'].includes(x))
-)
-  throw Error('检查 channels 和 reports');
-for (const [id, p] of Object.entries({ ...settings.cars, default: settings })) {
-  if (id !== 'default' && !/^[1-9]\d*$/.test(id)) throw Error('车辆 ID 必须为正整数');
-  if (p.prices && (![1, 24].includes(p.prices.length) || !p.prices.every((v) => Number.isFinite(v) && v >= 0)))
-    throw Error('prices 需要 1 或 24 个非负电价');
-  if (
-    [p.capacity, p.fuelPrice, p.fuelPer100, p.target].some(
-      (x) => x !== undefined && (!Number.isFinite(x) || x <= 0),
-    ) ||
-    (p.target ?? 0) > 100
-  )
-    throw Error('车辆参数无效');
-  for (const [k, names] of Object.entries(p.routes ?? {})) {
+function validate(settings: Settings) {
+  const channels: Record<string, Target> = settings.channels ?? { pushplus: { type: 'pushplus' } };
+  const reports = settings.reports ?? [];
+  if (settings.channels && !settings.routes?.default)
+    throw Error('自定义渠道必须显式配置 routes.default，可设为空数组');
+  if (reports.includes('family') && !settings.routes?.family?.length) throw Error('需要指定 routes.family');
+  for (const [name, c] of Object.entries(channels)) {
+    if (c?.accent && !/^#[a-f0-9]{6}$/i.test(c.accent)) throw Error('主题色无效');
     if (
-      !['default', ...kinds].includes(k) ||
-      !Array.isArray(names) ||
-      new Set(names).size !== names.length ||
-      names.some((n) => !Object.hasOwn(channels, n))
+      !c ||
+      ['__proto__', 'constructor', 'prototype'].includes(name) ||
+      (c.style && !['auto', 'compact', 'text', 'markdown'].includes(c.style)) ||
+      [c.prefix, c.footer, c.url, c.token, c.sound, c.chatId].some(
+        (x) => x !== undefined && typeof x !== 'string',
+      ) ||
+      (c.prefix?.length ?? 0) > 35 ||
+      (c.footer?.length ?? 0) > 500
     )
-      throw Error('路由无效 ' + k);
+      throw Error('渠道字段无效');
+    if (!drivers.includes(c.type) || !/^[\w-]+$/.test(name)) throw Error('无效渠道名称或类型');
+    if (['telegram', 'serverchan', 'bark'].includes(c.type) && !c.token) throw Error(name + ' 缺少 token');
+    if (c.type === 'telegram' && !c.chatId) throw Error(name + ' 缺少 chatId');
+    if (c.url || ['wecom', 'dingtalk', 'feishu', 'webhook'].includes(c.type)) {
+      if (!c.url || !URL.canParse(c.url) || !/^https?:\/\//.test(c.url)) throw Error(name + ' 缺少 HTTP URL');
+    }
+  }
+  if (
+    !Object.keys(channels).length ||
+    !Array.isArray(reports) ||
+    reports.some((x) => !['monthly', 'yearly', 'family'].includes(x))
+  )
+    throw Error('检查 channels 和 reports');
+  for (const [id, p] of Object.entries({ ...settings.cars, default: settings })) {
+    if (id !== 'default' && !/^[1-9]\d*$/.test(id)) throw Error('车辆 ID 必须为正整数');
+    if (p.alerts && (!Array.isArray(p.alerts) || p.alerts.some((x) => !alertNames.includes(x))))
+      throw Error('提醒类型无效');
+    if (
+      [p.drain, p.delay, p.tire, p.low, p.awake].some((x) => x !== undefined && (!Number.isFinite(x) || x <= 0)) ||
+      (p.low ?? 0) > 100 ||
+      (p.drain ?? 0) > 100
+    )
+      throw Error('提醒阈值无效');
+    if (p.prices !== undefined && !Array.isArray(p.prices)) throw Error('电价应为数组');
+    if (p.prices && (![1, 24].includes(p.prices.length) || !p.prices.every((v) => Number.isFinite(v) && v >= 0)))
+      throw Error('prices 需要 1 或 24 个非负电价');
+    if (
+      [p.capacity, p.fuelPrice, p.fuelPer100, p.target].some(
+        (x) => x !== undefined && (!Number.isFinite(x) || x <= 0),
+      ) ||
+      (p.target ?? 0) > 100
+    )
+      throw Error('车辆参数无效');
+    for (const [k, names] of Object.entries(p.routes ?? {})) {
+      if (
+        !['default', ...kinds].includes(k) ||
+        !Array.isArray(names) ||
+        new Set(names).size !== names.length ||
+        names.some((n) => !Object.hasOwn(channels, n))
+      )
+        throw Error('路由无效 ' + k);
+    }
   }
 }
-
+validate(settings);
+export function publicSettings() {
+  const safe = structuredClone({ ...settings, channels, routes: settings.routes ?? { default: ['pushplus'] } });
+  for (const c of Object.values(safe.channels)) {
+    if (c.token) c.token = '••••';
+    if (c.url) c.url = '••••';
+  }
+  return safe;
+}
+export function saveSettings(next: Settings) {
+  if (!next?.channels || typeof next.channels !== 'object' || Array.isArray(next.channels))
+    throw Error('缺少渠道');
+  for (const [name, c] of Object.entries(next.channels)) {
+    const prev = channels[name];
+    if (c.url === '••••') c.url = prev?.type === c.type ? prev.url : undefined;
+    if (c.token === '••••') {
+      if (!prev || prev.type !== c.type || prev.url !== c.url) throw Error('更改服务地址后需重新填写令牌');
+      c.token = prev.token;
+    }
+    if (c.type === 'pushplus' && c.url && !c.token && c.url !== prev?.url)
+      throw Error('自定义 PushPlus 接口需单独填写令牌');
+  }
+  validate(next);
+  mkdirSync(config.dataDir, { recursive: true });
+  writeFileSync(file + '.tmp', JSON.stringify(next), { mode: 0o600 });
+  renameSync(file + '.tmp', file);
+  settings = next;
+  channels = next.channels;
+  reports = next.reports ?? [];
+}
 export async function checkTokens() {
   if (Object.values(channels).some((c) => c.type === 'pushplus' && !c.token)) await getToken();
 }
 
 export async function send(c: Target, msg: OutgoingMessage) {
-  const { title, content, template } = msg;
-  const plain =
-    template === 'html'
-      ? content
-          .replace(/<\/(div|tr|p)>/gi, '\n')
-          .replace(/<[^>]+>/g, ' ')
-          .replace(/&amp;/g, '&')
-          .replace(/&lt;/g, '<')
-          .replace(/&gt;/g, '>')
-          .replace(/[ \t]+/g, ' ')
-          .replace(/\s*\n\s*/g, '\n')
-      : content;
-  const text = title + '\n' + plain;
+  const rendered = render(c, msg);
+  let body = rendered.body;
   let url = c.url;
-  let body: object;
   switch (c.type) {
-    case 'pushplus':
+    case 'pushplus': {
       url ??= config.pushplus.api;
-      body = { token: c.token ?? (await getToken()), title, content, template };
+      const token = c.token ?? (await getToken());
+      quota(token, rendered.content);
+      body = { ...body, token };
       break;
+    }
     case 'bark':
       url ??= 'https://api.day.app/push';
-      body = { device_key: c.token, title, body: plain };
+      body = { ...body, device_key: c.token };
       break;
     case 'telegram':
       url ??= 'https://api.telegram.org/bot' + c.token + '/sendMessage';
-      body = { chat_id: c.chatId, text };
-      break;
-    case 'feishu':
-      body = { msg_type: 'text', content: { text } };
-      break;
-    case 'wecom':
-      body = { msgtype: 'text', text: { content: text } };
-      break;
-    case 'dingtalk':
-      body = { msgtype: 'text', text: { content: text } };
+      body = { ...body, chat_id: c.chatId };
       break;
     case 'serverchan':
       url ??= 'https://sctapi.ftqq.com/' + c.token + '.send';
-      body = { title, desp: plain };
       break;
-    case 'webhook':
-      body = msg;
   }
   const res = await fetch(url!, {
     method: 'POST',
@@ -155,6 +220,51 @@ export async function send(c: Target, msg: OutgoingMessage) {
     throw Error(c.type + ' 拒绝消息 ' + code);
 }
 
+const sending = new Set<string>();
+export async function dispatch(
+  car: number,
+  kind: Kind | 'test',
+  channel: string,
+  msg: OutgoingMessage,
+  event = '',
+) {
+  const db = history();
+  const key = [car, kind, channel, event].join('/');
+  if (sending.has(key)) throw Error('同一消息正在发送');
+  if (
+    event &&
+    db
+      .prepare("select 1 from events where car=? and kind=? and channel=? and event=? and status='accepted'")
+      .get(car, kind, channel, event)
+  )
+    return;
+  const target = channels[channel];
+  if (!target) throw Error('渠道已删除');
+  sending.add(key);
+  let error = '';
+  try {
+    await send(target, msg);
+  } catch (e) {
+    error = (e as Error).message;
+    throw e;
+  } finally {
+    sending.delete(key);
+    db.prepare(
+      'insert into events(ts,car,kind,channel,event,title,status,error,message) values(?,?,?,?,?,?,?,?,?)',
+    ).run(
+      Date.now(),
+      car,
+      kind,
+      channel,
+      event,
+      msg.title,
+      error ? 'failed' : 'accepted',
+      error,
+      error ? JSON.stringify(msg) : null,
+    );
+    db.exec('delete from events where id <= (select max(id)-300 from events);');
+  }
+}
 export async function deliver(id: number, kind: Kind, msg: OutgoingMessage, store?: StateStore, key = '') {
   if (store?.multiple && ['start', 'trip', 'charge'].includes(kind))
     msg = { ...msg, title: store.carName + ' · ' + msg.title };
@@ -167,7 +277,7 @@ export async function deliver(id: number, kind: Kind, msg: OutgoingMessage, stor
   for (const name of names) {
     if (progress.done.includes(name)) continue;
     try {
-      await send(channels[name], msg);
+      await dispatch(id, kind, name, msg, key);
     } catch (e) {
       errors.push(name + ': ' + (e as Error).message);
       continue;

@@ -53,6 +53,7 @@ export async function buildWeeklyReport(
   };
   const msg =
     (format ?? config.messages.format) === 'html' ? buildWeeklyHtmlMessage(data) : buildWeeklyMessage(data);
+  if (msg.template === 'html') msg.markdown = buildWeeklyMessage(data).content;
   return append(msg, await costs(car.id, weekStartUtc, nowUtc, cur.km, ccur.cost, ccur.n, ccur.costed));
 }
 

@@ -9,6 +9,8 @@
  *   node dist/index.js trip [--dry] [--html]    用最新一条行程发测试推送
  *   node dist/index.js charge [--dry] [--html]  用最新一条充电发测试推送
  */
+import { startMQTT, runAlerts } from './alerts.js';
+import { startAdmin } from './admin.js';
 import { config } from './config.js';
 import { pool } from './db.js';
 import { runChargeJob, previewLatestCharge } from './jobs/charge.js';
@@ -16,7 +18,7 @@ import { runTripJob, previewLatestTrip } from './jobs/trip.js';
 import { buildWeeklyReport, runWeeklyDue } from './jobs/weekly.js';
 import { logger } from './logger.js';
 import { StateStore } from './state.js';
-import { checkTokens, deliver, reports, recipients } from './delivery.js';
+import { checkTokens, deliver, reports, recipients, profile } from './delivery.js';
 import { cars } from './repos/reports.js';
 import { buildPeriod, runPeriod } from './jobs/periods.js';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -36,6 +38,7 @@ async function tick(): Promise<boolean> {
     const jobs: [string, () => Promise<void>][] = [
       ['trip', () => runTripJob(store)],
       ['charge', () => runChargeJob(store)],
+      ['alert', () => runAlerts(store)],
       ['weekly', () => runWeeklyDue(store)],
     ];
     for (const kind of reports) {
@@ -75,6 +78,8 @@ function usage(): void {
 }
 
 function startDaemon(): void {
+  const mqtt = startMQTT();
+  const admin = startAdmin();
   let stopping = false;
   let running = false;
   let timer: NodeJS.Timeout | null = null;
@@ -108,6 +113,8 @@ function startDaemon(): void {
   const stop = (sig: string): void => {
     if (stopping) return;
     stopping = true;
+    mqtt?.end(true);
+    admin?.close();
     if (timer) clearTimeout(timer);
     logger.info(`收到 ${sig}，正在退出`);
     if (!running) void pool.end();
@@ -158,6 +165,8 @@ async function main(): Promise<boolean> {
   if (cmd === 'check') {
     for (const car of list) await new StateStore(car.id).load();
     await checkTokens();
+    if (process.env.ADMIN_TOKEN_FILE || list.some((c) => profile(c.id).alerts?.length))
+      await pool.query('SELECT state FROM states LIMIT 0');
     await pool.query(
       'SELECT 1 FROM cars, drives, positions, charging_processes, charges, addresses, geofences LIMIT 0',
     );

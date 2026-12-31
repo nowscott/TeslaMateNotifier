@@ -3,6 +3,7 @@ import path from 'node:path';
 import { config } from './config.js';
 
 export interface AppState {
+  flags?:import('./alerts.js').Flags;
   trip: { lastDriveId: number | null };
   charge: { lastChargeId: number | null; startNotifiedId: number | null };
   weekly: { lastSlotKey: string | null };

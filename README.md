@@ -15,16 +15,16 @@
 从 [Releases](https://github.com/nowscott/TeslaMateNotifier/releases) 获取对应版本的 Compose 文件、环境示例和镜像。无需本地编译。Linux AMD64 和 ARM64 均可用。将下文 Compose 配置中的 `build: .` 替换成以下镜像配置。
 
 ```yaml
-    image: ghcr.io/nowscott/teslamatenotifier:1.5.0
+    image: ghcr.io/nowscott/teslamatenotifier:2.0.0
 ```
 
 若 GHCR 提示需要登录，可以直接从公开 Release 加载对应架构。将 Compose 中的镜像名改为带架构后缀的完整名称，跳过 `docker compose build`。
 
 ```sh
 # ARM64 将两个 amd64 换成 arm64
-curl -fL https://github.com/nowscott/TeslaMateNotifier/releases/download/v1.5.0/TeslaMateNotifier-amd64.tar.gz -o image.tar.gz
+curl -fL https://github.com/nowscott/TeslaMateNotifier/releases/download/v2.0.0/TeslaMateNotifier-amd64.tar.gz -o image.tar.gz
 docker load -i image.tar.gz
-# image: ghcr.io/nowscott/teslamatenotifier:1.5.0-amd64
+# image: ghcr.io/nowscott/teslamatenotifier:2.0.0-amd64
 ```
 
 ## Docker Compose 部署
@@ -42,7 +42,7 @@ docker load -i image.tar.gz
 2. 在 `.env` 填入网络名、数据库连接信息及手机能访问的 TeslaMate 和 Grafana 地址。默认的 localhost 仅作示例。建议使用专用只读账号，授予目标库连接、对应 schema 使用权限，以及以下表的 SELECT 权限。
 
    ```sql
-   GRANT SELECT ON cars, drives, positions, charging_processes, charges, addresses, geofences TO notifier;
+   GRANT SELECT ON cars, drives, positions, charging_processes, charges, addresses, geofences, states TO notifier;
    ```
 
 3. 将 Token 单独写入 `.pushplus-token`，只放令牌本身。Linux 上 Compose 以文件挂载密钥，确保容器内 node 用户（UID 1000）能读取它，例如用文件 ACL 单独授权。先检查配置和预览周报。
@@ -61,6 +61,36 @@ docker load -i image.tar.gz
    docker compose up -d
    docker compose logs -f --tail 50 notifier
    ```
+
+## 管理面板
+
+默认关闭。面板和通知进程共用一个容器，不需要额外的 Web 服务。首次部署可在项目目录用 `openssl rand -hex 32 > .admin-token` 生成独立令牌，限制文件权限并确保容器 UID 1000 可读。请勿使用 PushPlus Token 作为登录令牌。
+
+在 Compose 的 notifier 服务合并以下字段，保留原有的环境变量和数据卷。运行 `docker compose up -d notifier` 后在 Docker 主机访问 [本机面板](http://127.0.0.1:8787)，用文件中的令牌登录。
+
+```yaml
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      ADMIN_HOST: 0.0.0.0
+      ADMIN_TOKEN_FILE: /run/admin-token
+    volumes:
+      - ./.admin-token:/run/admin-token:ro
+```
+
+远程管理请使用受保护的 HTTPS。支持将包含 `cert.pem` 和 `key.pem` 的目录以只读方式挂载到 `/run/tls` 并设置 `ADMIN_TLS_DIR=/run/tls`。仅向可信网络开放。管理令牌授予完整配置、查看车辆和测试发送权限。退出登录清除当前标签页的会话，轮换令牌后请重建容器。
+
+- **用车概览** 展示本月里程、充电、近 14 天里程图和最近行程。切换车辆后可查看单车统计。
+- **消息预览** 支持已保存渠道和无密钥模拟渠道，与实际投递共用内容生成逻辑。面板只查地名缓存，不发起外部地理请求。HTML 在沙箱中模拟，客户端过滤及最终展示仍取决于平台。测试按钮需要确认，只发送固定测试文字。
+- **推送记录** 最近 300 次操作保存在 `DATA_DIR/notifications.sqlite`，面板展示最新 100 条。接口接收成功不保证最终送达。失败消息保留原文用于重发，重发时使用当前同名渠道，变更接收人后请勿重发旧内容。数据库含隐私，请保护数据目录。
+- **配置** 面板保存后立即生效，`DATA_DIR/panel.json` 优先于 SETTINGS_FILE。配置含密钥，页面对已保存的地址和令牌脱敏。如需恢复文件配置，停服务，备份并移走 panel.json 后再启动。
+- **系统状态** 区分轮询、MQTT 连接和车辆状态。数据为最近上报值，离线时可能滞后。
+
+### 实时车辆提醒
+
+可选。为 TeslaMate 配置 MQTT，并给通知服务分配仅订阅 `teslamate/cars/+/+` 的账号。设置 `MQTT_HOST`、`MQTT_PORT`（默认 1883）、`MQTT_USERNAME`、`MQTT_PASSWORD`，部署有命名空间时还需 `MQTT_NAMESPACE`。跨主机连接请使用 TLS 和对应端口，设置 `MQTT_TLS=true`。不向公网发布 MQTT 端口。参考 [TeslaMate MQTT 主题](https://docs.teslamate.org/docs/integrations/mqtt/)。
+
+提醒默认关闭，在车辆提醒页逐车选择。低电量、停车掉电、停车后持续在线及自定义胎压阈值可利用数据库。未锁车、车窗未关、疑似充电中断、到家未插枪需对应的实时主题。车锁和车窗还要求车内无人。离线、休眠或位置采样超过 15 分钟暂停判断。停车掉电以末次行程结束电量为基准，期间有充电便跳过。车辆本身的警告和实际状态为准，本工具不控制车辆。
 
 ## 多车、渠道与报表
 
@@ -91,18 +121,22 @@ docker load -i image.tar.gz
 }
 ```
 
-车辆 ID 可通过 `SELECT id, name FROM cars ORDER BY id` 查询。路由按车辆指定类型、车辆默认、全局指定类型、全局默认的顺序取首个配置。空数组表示跳过且推进进度。类型为 `trip`、`start`、`charge`、`weekly`、`monthly`、`yearly`。家庭汇总含所有车辆的统计，单独使用全局 `family`，必须显式指定。自定义 channels 时必须设置全局 default。不同人使用独立渠道名，避免在重试中途复用渠道名。
+车辆 ID 可通过 `SELECT id, name FROM cars ORDER BY id` 查询。路由按车辆指定类型、车辆默认、全局指定类型、全局默认的顺序取首个配置。空数组表示跳过且推进进度。类型为 `trip`、`start`、`charge`、`weekly`、`monthly`、`yearly`、`alert`。家庭汇总含所有车辆的统计，单独使用全局 `family`，必须显式指定。自定义 channels 时必须设置全局 default。不同人使用独立渠道名，避免在重试中途复用渠道名。
 
 | type | 参数 | 载荷 |
 | --- | --- | --- |
 | pushplus | 可选 token，否则使用令牌文件 | HTML 或 Markdown |
 | bark | token 为设备 Key，可选 url 为完整 /push 地址 | 标题和正文 |
 | telegram | token、chatId | Bot sendMessage |
-| wecom、dingtalk、feishu | url 为完整机器人 Webhook | 文本，不含加签逻辑 |
+| wecom、dingtalk、feishu | url 为完整机器人 Webhook | Markdown、卡片或文本，不含加签逻辑 |
 | serverchan | token 为 Server 酱 Turbo SendKey | title、desp |
 | webhook | url 为接收地址 | JSON 含 title、content、template，HTTP 2xx 视为接收成功 |
 
-文本渠道推荐设置 `MESSAGE_FORMAT=markdown`。各服务的长度限制、关键词和访问策略仍适用。推送失败按 1、2、4、8、15 分钟退避，最长间隔 15 分钟。已成功渠道的记录写盘后，重试只发给未成功渠道。通知过期或充电已结束时不追发旧的开始提醒。单渠道持续失败会延迟该车同类后续消息。
+PushPlus 默认保留内联 HTML，支持强调色、隐藏地图、摘要、Markdown 及纯文本。按普通微信渠道保守限制标题 100 字、正文 20000 字。超限优先去地图，然后简洁卡片，最后纯文本截短。每个令牌在本实例按每分钟 5 次、每天 200 次、相同正文每小时 3 次限制请求。其他服务共用令牌时仍可能触及平台限制。详见 [PushPlus 发送限制](https://www.pushplus.plus/doc/help/limit.html)。
+
+Telegram 使用转义 HTML，Bark 以设备分组推送，企业微信与钉钉支持 Markdown，飞书默认交互卡片，Server 酱使用 Markdown，Webhook 发送 JSON。各渠道可选前缀、附加文字和精简模式。预览中的长度为本项目正文预算，平台可能另计封装长度。
+
+各服务的长度限制、关键词和访问策略仍适用。推送失败按 1、2、4、8、15 分钟退避，最长间隔 15 分钟。已成功渠道的记录写盘后，重试只发给未成功渠道。通知过期或充电已结束时不追发旧的开始提醒。单渠道持续失败会延迟该车同类后续消息。
 
 ### 统计口径
 
@@ -115,9 +149,9 @@ docker load -i image.tar.gz
 
 ## 隐私与配置
 
-**实际发送时，PushPlus 会收到通知正文。** 正文可能包含车辆名称、地点、路线、时间和内网链接。预览会把正文打印到终端。分享日志、截图或问题报告前请脱敏。
+**实际发送时，已选渠道会收到通知正文。** 正文可能包含车辆名称、地点、路线、时间和内网链接。预览会把正文打印到终端。分享日志、截图或问题报告前请脱敏。
 
-默认使用 TeslaMate 已有地址和电子围栏，轨迹图在本地生成。设为 `EXTERNAL_GEOCODING=true` 后，起终点、充电点或沿途采样坐标可能发送给 Nominatim 和 Overpass，**预览时也一样**。可指定自建服务。使用公共服务前请核对其使用政策和署名要求。地图数据来自 [OpenStreetMap 贡献者](https://www.openstreetmap.org/copyright)。
+默认使用 TeslaMate 已有地址和电子围栏，轨迹图在本地生成。设为 `EXTERNAL_GEOCODING=true` 后，起终点、充电点或沿途采样坐标可能发送给 Nominatim 和 Overpass，**命令行预览时也一样**。可指定自建服务。使用公共服务前请核对其使用政策和署名要求。地图数据来自 [OpenStreetMap 贡献者](https://www.openstreetmap.org/copyright)。
 
 | 环境变量 | 默认值或用途 |
 | --- | --- |

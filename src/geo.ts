@@ -1,8 +1,10 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { config } from './config.js';
 import { logger } from './logger.js';
 
+export const previewOnly = new AsyncLocalStorage<boolean>();
 const UGLY_ROAD = ['隧道', '地下', '停车场', '停车楼', '车库', '匝道', '内部道路', '地库'];
 const POI_CATEGORIES = new Set(['amenity', 'tourism', 'shop', 'office', 'leisure', 'healthcare']);
 const CACHE_FILE = () => path.join(config.dataDir, 'geocode-cache.json');
@@ -109,6 +111,7 @@ export async function zhPlace(lat: number, lon: number, fallback: string, prefer
   const key = preferPoi ? `${base}:poi` : base;
   const c = await loadCache();
   if (c[key]) return c[key];
+  if (previewOnly.getStore()) return shortPlace(fallback);
 
   try {
     await throttle();
@@ -201,6 +204,7 @@ async function nearbyLandmark(lat: number, lon: number): Promise<string> {
   const key = `${lat.toFixed(4)},${lon.toFixed(4)}:ov`;
   const c = await loadCache();
   if (c[key]) return c[key];
+  if (previewOnly.getStore()) return '';
   try {
     const r = config.overpass.radiusM;
     const p = `${lat},${lon}`;
@@ -282,6 +286,7 @@ async function landmarkAt(lat: number, lon: number): Promise<string> {
   const key = `${lat.toFixed(4)},${lon.toFixed(4)}:lm`;
   const c = await loadCache();
   if (c[key]) return c[key];
+  if (previewOnly.getStore()) return '';
   try {
     await throttle();
     const qs = new URLSearchParams({

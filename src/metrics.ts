@@ -1,3 +1,4 @@
+import { telemetry } from './alerts.js';
 import { query, queryOne } from './db.js';
 import { profile, type Profile } from './delivery.js';
 import type { TripRow } from './repos/drives.js';
@@ -7,8 +8,12 @@ import { fmtLocalDateTime } from './time.js';
 
 export function append(msg: OutgoingMessage, lines: string[]) {
   if (!lines.length) return msg;
+  if (msg.markdown) msg.markdown += '\n\n' + lines.join('  \n');
   if (msg.template === 'html') {
-    const safe = lines.map((s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'));
+    const safe = lines
+      .filter((x) => !(x.startsWith('实驶 ') && msg.content.includes('续航达成率')))
+      .map((s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'));
+    if (!safe.length) return msg;
     msg.content +=
       '<div style="padding:12px;line-height:1.8;font-size:14px;background:#f1f5f9;color:#243245;border-radius:12px">' +
       safe.join('<br>') +
@@ -130,5 +135,14 @@ export async function chargeDetails(r: ChargeRow) {
     extract(epoch from date)::float8*1000 ts from charges where charging_process_id=$1 order by date,id`,
     [r.id],
   );
+  const f = telemetry(r.carId).fields;
+  if (!r.ended && f.charging_state === 'Charging' && f.charge_limit_soc) {
+    const lines = ['车辆目标 ' + f.charge_limit_soc + '%'];
+    if (Number(f.time_to_full_charge) > 0)
+      lines.push(
+        '车辆预计完成 ' + fmtLocalDateTime(new Date(Date.now() + Number(f.time_to_full_charge) * 3600000)),
+      );
+    return lines;
+  }
   return chargeMetrics(r, samples, profile(r.carId));
 }

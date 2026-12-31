@@ -16,3 +16,7 @@ settings.json
 state-*.json*
 heartbeat
 *.tar.gz
+*.sqlite*
+.admin-token
+panel.json
+mqtt*.env
