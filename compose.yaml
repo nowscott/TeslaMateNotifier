@@ -1,0 +1,26 @@
+services:
+  notifier:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_PASS: ${DATABASE_PASS:?Set DATABASE_PASS in .env}
+      PUSHPLUS_TOKEN_FILE: /run/secrets/pushplus
+    secrets:
+      - pushplus
+    volumes:
+      - data:/data
+    networks:
+      - teslamate
+
+secrets:
+  pushplus:
+    file: ./.pushplus-token
+
+volumes:
+  data:
+
+networks:
+  teslamate:
+    external: true
+    name: ${TESLAMATE_NETWORK:-teslamate_default}

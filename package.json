@@ -1,0 +1,28 @@
+{
+  "name": "teslamate-notifier",
+  "version": "1.1.0",
+  "private": true,
+  "description": "TeslaMate → Pushplus 微信通知：单次行程 / 充电开始与完成 / 周报（里程+充电合并）",
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/index.js",
+    "once": "node dist/index.js once",
+    "weekly:dry": "node dist/index.js weekly --dry",
+    "test": "npm run build && node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "pg": "^8.16.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.15.0",
+    "typescript": "^5.9.0"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,69 @@
+import { config } from '../config.js';
+import { logger } from '../logger.js';
+import { buildChargeEndMessage, buildChargeStartMessage } from '../messages/charge.js';
+import { buildChargeEndHtmlMessage, buildChargeStartHtmlMessage } from '../messages/html.js';
+import type { OutgoingMessage } from '../messages/types.js';
+import { push } from '../pushplus.js';
+import { endedChargeIds, fetchCharge, maxEndedChargeId, openChargeIds } from '../repos/charges.js';
+import type { ChargeRow } from '../repos/charges.js';
+import type { StateStore } from '../state.js';
+import type { MessageFormat } from './trip.js';
+import { utcNaive } from '../time.js';
+
+async function buildStart(r: ChargeRow, format?: MessageFormat): Promise<OutgoingMessage> {
+  return (format ?? config.messages.format) === 'html' ? buildChargeStartHtmlMessage(r) : buildChargeStartMessage(r);
+}
+async function buildEnd(r: ChargeRow, format?: MessageFormat): Promise<OutgoingMessage> {
+  return (format ?? config.messages.format) === 'html' ? buildChargeEndHtmlMessage(r) : buildChargeEndMessage(r);
+}
+
+/**
+ * 每分钟检查充电状态并推送：
+ * - 新出现的未结束充电 → 推「开始充电」
+ * - 结束超过 settleSeconds 的充电 → 推「充电完成」（若之前没推过开始，直接只推完成）
+ * - 推送失败不推进游标，下个周期重试
+ */
+export async function runChargeJob(store: StateStore): Promise<void> {
+  const state = store.get();
+
+  if (state.charge.lastChargeId === null || state.charge.startNotifiedId === null) {
+    const max = await maxEndedChargeId();
+    state.charge.lastChargeId = max;
+    state.charge.startNotifiedId = max;
+    await store.save();
+    logger.info(`充电：首次初始化 lastChargeId=${max}（不回补历史充电）`);
+    return;
+  }
+
+  // 1) 开始充电
+  for (const id of await openChargeIds(state.charge.startNotifiedId)) {
+    const row = await fetchCharge(id);
+    if (!row || row.ended) continue;
+    const msg = await buildStart(row);
+    const res = await push(msg.title, msg.content, msg.template);
+    state.charge.startNotifiedId = id;
+    await store.save();
+    logger.info(`充电 ${id} 开始已推送：${msg.title} => ${res.msg}`);
+  }
+
+  // 2) 充电完成
+  const cutoff = utcNaive(new Date(Date.now() - config.rules.settleSeconds * 1000));
+  for (const id of await endedChargeIds(state.charge.lastChargeId, cutoff)) {
+    const row = await fetchCharge(id);
+    if (!row) continue;
+    const msg = await buildEnd(row);
+    const res = await push(msg.title, msg.content, msg.template);
+    state.charge.lastChargeId = id;
+    state.charge.startNotifiedId = Math.max(state.charge.startNotifiedId, id);
+    await store.save();
+    logger.info(`充电 ${id} 完成已推送：${msg.title} => ${res.msg}`);
+  }
+}
+
+/** 手动预览：最新一条已结束充电 */
+export async function previewLatestCharge(format?: MessageFormat): Promise<OutgoingMessage | null> {
+  const id = await maxEndedChargeId();
+  if (!id) return null;
+  const row = await fetchCharge(id);
+  return row ? buildEnd(row, format) : null;
+}
