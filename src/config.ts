@@ -36,7 +36,7 @@ export const config = {
   externalGeocoding: process.env.EXTERNAL_GEOCODING === 'true',
   nominatim: {
     url: env('NOMINATIM_URL', 'https://nominatim.openstreetmap.org/reverse'),
-    userAgent: env('NOMINATIM_USER_AGENT', 'TeslaMateNotifier/1.1'),
+    userAgent: env('NOMINATIM_USER_AGENT', 'TeslaMateNotifier/1.5'),
     timeoutMs: Number(env('NOMINATIM_TIMEOUT_MS', '8000')),
   },
   overpass: {

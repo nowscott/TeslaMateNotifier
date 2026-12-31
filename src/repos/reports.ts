@@ -32,8 +32,8 @@ export interface LatestPosition {
   updatedAt: string;
 }
 
-export async function firstCar(): Promise<CarRow | null> {
-  return queryOne<CarRow>("select id::int as id, coalesce(name, '我的特斯拉') as name from cars order by id limit 1");
+export async function cars(): Promise<CarRow[]> {
+  return query<CarRow>("select id::int as id, coalesce(name, '我的特斯拉') as name from cars order by id");
 }
 
 export async function driveStats(carId: number, startUtc: string, endUtc: string): Promise<DriveStats> {

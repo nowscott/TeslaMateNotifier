@@ -6,6 +6,8 @@ export interface AppState {
   trip: { lastDriveId: number | null };
   charge: { lastChargeId: number | null; startNotifiedId: number | null };
   weekly: { lastSlotKey: string | null };
+  periods?: Record<string, string>;
+  pending?: Record<string, { key: string; done: string[]; failures: number; next: number }>;
 }
 
 function defaultState(): AppState {
@@ -21,8 +23,12 @@ export class StateStore {
   private file: string;
   private state: AppState = defaultState();
 
-  constructor() {
-    this.file = path.join(config.dataDir, 'state.json');
+  constructor(
+    readonly carId = 1,
+    readonly carName = '',
+    readonly multiple = false,
+  ) {
+    this.file = path.join(config.dataDir, carId === 1 ? 'state.json' : `state-${carId}.json`);
   }
 
   async load(): Promise<AppState> {
@@ -30,8 +36,10 @@ export class StateStore {
       const raw = JSON.parse(await readFile(this.file, 'utf8')) as Partial<AppState>;
       const ids = [raw.trip?.lastDriveId, raw.charge?.lastChargeId, raw.charge?.startNotifiedId];
       const slot = raw.weekly?.lastSlotKey;
-      if (ids.some(id => id !== null && (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 0)) ||
-          (slot !== null && (typeof slot !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(slot)))) {
+      if (
+        ids.some((id) => id !== null && (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 0)) ||
+        (slot !== null && (typeof slot !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(slot)))
+      ) {
         throw new Error('state.json 格式错误，请检查或恢复备份');
       }
       this.state = raw as AppState;

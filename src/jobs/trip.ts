@@ -3,7 +3,8 @@ import { logger } from '../logger.js';
 import { buildTripHtmlMessage } from '../messages/html.js';
 import { buildTripMessage } from '../messages/trip.js';
 import type { OutgoingMessage } from '../messages/types.js';
-import { push } from '../pushplus.js';
+import { deliver } from '../delivery.js';
+import { append, tripDetails } from '../metrics.js';
 import { fetchTrip, maxDriveId, pendingDriveIds } from '../repos/drives.js';
 import type { TripRow } from '../repos/drives.js';
 import type { StateStore } from '../state.js';
@@ -12,7 +13,10 @@ import { utcNaive } from '../time.js';
 export type MessageFormat = 'markdown' | 'html';
 
 async function buildTrip(trip: TripRow, format?: MessageFormat): Promise<OutgoingMessage> {
-  return (format ?? config.messages.format) === 'html' ? buildTripHtmlMessage(trip) : buildTripMessage(trip);
+  const msg = await ((format ?? config.messages.format) === 'html'
+    ? buildTripHtmlMessage(trip)
+    : buildTripMessage(trip));
+  return append(msg, await tripDetails(trip));
 }
 
 /**
@@ -25,7 +29,7 @@ export async function runTripJob(store: StateStore): Promise<void> {
   const state = store.get();
 
   if (state.trip.lastDriveId === null) {
-    const max = await maxDriveId();
+    const max = await maxDriveId(store.carId);
     state.trip.lastDriveId = max;
     await store.save();
     logger.info(`行程：首次初始化 lastDriveId=${max}（不回补历史行程）`);
@@ -33,10 +37,10 @@ export async function runTripJob(store: StateStore): Promise<void> {
   }
 
   const cutoff = utcNaive(new Date(Date.now() - config.rules.settleSeconds * 1000));
-  const ids = await pendingDriveIds(state.trip.lastDriveId, cutoff);
+  const ids = await pendingDriveIds(state.trip.lastDriveId, cutoff, store.carId);
 
   for (const id of ids) {
-    const trip = await fetchTrip(id);
+    const trip = await fetchTrip(id, store.carId);
     if (!trip) continue;
 
     if (trip.distance < config.rules.minTripKm) {
@@ -47,17 +51,21 @@ export async function runTripJob(store: StateStore): Promise<void> {
     }
 
     const msg = await buildTrip(trip);
-    const res = await push(msg.title, msg.content, msg.template);
+    await deliver(store.carId, 'trip', msg, store, String(id));
     state.trip.lastDriveId = id;
     await store.save();
-    logger.info(`行程 ${id} 已推送：${msg.title} => ${res.msg}`);
+    logger.info(`行程 ${id} 已推送：${msg.title}`);
   }
 }
 
 /** 手动预览：指定 ID，或最新一条已结束行程 */
-export async function previewLatestTrip(format?: MessageFormat, idArg?: number): Promise<OutgoingMessage | null> {
-  const id = idArg && idArg > 0 ? idArg : await maxDriveId();
+export async function previewLatestTrip(
+  carId: number,
+  format?: MessageFormat,
+  idArg?: number,
+): Promise<OutgoingMessage | null> {
+  const id = idArg && idArg > 0 ? idArg : await maxDriveId(carId);
   if (!id) return null;
-  const trip = await fetchTrip(id);
+  const trip = await fetchTrip(id, carId);
   return trip ? buildTrip(trip, format) : null;
 }

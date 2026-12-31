@@ -15,28 +15,47 @@ import { runChargeJob, previewLatestCharge } from './jobs/charge.js';
 import { runTripJob, previewLatestTrip } from './jobs/trip.js';
 import { buildWeeklyReport, runWeeklyDue } from './jobs/weekly.js';
 import { logger } from './logger.js';
-import { getToken, push } from './pushplus.js';
 import { StateStore } from './state.js';
-
-const store = new StateStore();
+import { checkTokens, deliver, reports, recipients } from './delivery.js';
+import { cars } from './repos/reports.js';
+import { buildPeriod, runPeriod } from './jobs/periods.js';
+import { mkdir, writeFile } from 'node:fs/promises';
 
 async function tick(): Promise<boolean> {
-  let success = true;
-  await store.load();
-  // 三个任务互不阻塞：单个失败只记日志，不影响其他任务
-  for (const [name, fn] of [
-    ['行程', () => runTripJob(store)],
-    ['充电', () => runChargeJob(store)],
-    ['周报', () => runWeeklyDue(store)],
-  ] as const) {
+  const list = await cars();
+  let ok = true;
+  for (const car of list) {
+    const store = new StateStore(car.id, car.name, list.length > 1);
     try {
-      await fn();
+      await store.load();
     } catch (e) {
-      success = false;
-      logger.error(`${name}任务执行出错:`, (e as Error).message);
+      logger.error('车辆 ' + car.id, (e as Error).message);
+      ok = false;
+      continue;
+    }
+    const jobs: [string, () => Promise<void>][] = [
+      ['trip', () => runTripJob(store)],
+      ['charge', () => runChargeJob(store)],
+      ['weekly', () => runWeeklyDue(store)],
+    ];
+    for (const kind of reports) {
+      if (kind !== 'family') jobs.push([kind, () => runPeriod(kind, [car], store)]);
+    }
+    for (const [kind, job] of jobs) {
+      try {
+        await job();
+      } catch (e) {
+        logger.error(car.id + ' ' + kind, (e as Error).message);
+        ok = false;
+      }
     }
   }
-  return success;
+  if (list.length && reports.includes('family')) {
+    const store = new StateStore(0);
+    await store.load();
+    await runPeriod('family', list, store);
+  }
+  return ok;
 }
 
 function usage(): void {
@@ -46,6 +65,8 @@ function usage(): void {
       '  daemon          常驻（默认），每分钟检查一次',
       '  check           只读检查数据库、状态和令牌文件',
       '  once            跑一次检查后退出',
+      '  monthly | yearly | family [--dry]  上月、上年、家庭月报',
+      '  单车预览加 --car=ID 指定车辆',
       '  weekly [--dry] [--html]  立即生成周报（--dry 只打印，--html 用 HTML 卡片）',
       '  trip [id] [--dry] [--html] 用最新（或指定 ID）行程发测试推送',
       '  charge [--dry] [--html]  用最新一条充电发测试推送',
@@ -62,7 +83,10 @@ function startDaemon(): void {
     if (running || stopping) return;
     running = true;
     try {
-      await tick();
+      if (await tick()) {
+        await mkdir(config.dataDir, { recursive: true });
+        await writeFile(config.dataDir + '/heartbeat', String(Date.now()));
+      }
     } catch (e) {
       logger.error('tick 失败:', (e as Error).message);
     } finally {
@@ -105,71 +129,63 @@ async function main(): Promise<boolean> {
   const dry = flags.includes('--dry');
   const fmt = flags.includes('--html') ? 'html' : undefined;
 
-  const preview = ['trip', 'charge', 'weekly'].includes(cmd);
-  const args = flags.filter((flag) => flag !== '--dry' && flag !== '--html');
-  const validId = cmd === 'trip' && args.length === 1 && /^[1-9]\d*$/.test(args[0]) && Number.isSafeInteger(Number(args[0]));
-  if ((!preview && flags.length) || (args.length && !validId)) {
+  const commands = ['weekly', 'trip', 'charge', 'monthly', 'yearly', 'family'] as const;
+  type Command = (typeof commands)[number];
+  const kind = cmd as Command;
+  const carFlags = flags.filter((f) => /^--car=[1-9]\d*$/.test(f));
+  const rest = flags.filter((f) => !carFlags.includes(f) && !['--dry', '--html'].includes(f));
+  const id = Number(rest[0]);
+  if (
+    (!commands.includes(kind) && (flags.length || !['daemon', 'once', 'check'].includes(cmd))) ||
+    carFlags.length > 1 ||
+    (kind === 'family' && carFlags.length) ||
+    (rest.length &&
+      !(kind === 'trip' && rest.length === 1 && /^[1-9]\d*$/.test(rest[0]) && Number.isSafeInteger(id)))
+  ) {
     usage();
     process.exitCode = 2;
     return false;
   }
-
-  switch (cmd) {
-    case 'daemon':
-      startDaemon();
-      return true; // 保持进程存活，不关闭连接池
-    case 'check':
-      await store.load();
-      await getToken();
-      await pool.query('SELECT 1 FROM cars, drives, positions, charging_processes, charges, addresses, geofences LIMIT 0');
-      logger.info('自检通过：数据库表可读，状态可加载，令牌文件非空。未发送消息。');
-      return false;
-    case 'once':
-      if (!(await tick())) process.exitCode = 1;
-      return false;
-    case 'weekly': {
-      const msg = await buildWeeklyReport(new Date(), fmt);
-      console.log(msg.title);
-      console.log(msg.content);
-      if (!dry) {
-        const res = await push(msg.title, msg.content, msg.template);
-        logger.info(`周报已手动推送 => ${res.msg}`);
-      }
-      return false;
-    }
-    case 'trip': {
-      const msg = await previewLatestTrip(fmt, validId ? Number(args[0]) : undefined);
-      if (!msg) {
-        logger.info('还没有行程可测试');
-        return false;
-      }
-      console.log(msg.title);
-      console.log(msg.content);
-      if (!dry) {
-        const res = await push(msg.title, msg.content, msg.template);
-        logger.info(`行程测试推送 => ${res.msg}`);
-      }
-      return false;
-    }
-    case 'charge': {
-      const msg = await previewLatestCharge(fmt);
-      if (!msg) {
-        logger.info('还没有充电记录可测试');
-        return false;
-      }
-      console.log(msg.title);
-      console.log(msg.content);
-      if (!dry) {
-        const res = await push(msg.title, msg.content, msg.template);
-        logger.info(`充电测试推送 => ${res.msg}`);
-      }
-      return false;
-    }
-    default:
-      usage();
-      process.exitCode = 2;
-      return false;
+  if (cmd === 'daemon') {
+    startDaemon();
+    return true;
   }
+  if (cmd === 'once') {
+    if (!(await tick())) process.exitCode = 1;
+    return false;
+  }
+  const list = await cars();
+  if (cmd === 'check') {
+    for (const car of list) await new StateStore(car.id).load();
+    await checkTokens();
+    await pool.query(
+      'SELECT 1 FROM cars, drives, positions, charging_processes, charges, addresses, geofences LIMIT 0',
+    );
+    logger.info('自检通过，车辆数 ' + list.length + '，未发送消息。');
+    return false;
+  }
+  const car = carFlags.length ? list.find((c) => c.id === Number(carFlags[0].slice(6))) : list[0];
+  if (!car) throw Error('找不到车辆');
+  if (list.length > 1 && !carFlags.length && kind !== 'family') throw Error('多车请指定 --car=ID');
+  const msg =
+    kind === 'weekly'
+      ? await buildWeeklyReport(car, new Date(), fmt)
+      : kind === 'trip'
+        ? await previewLatestTrip(car.id, fmt, id)
+        : kind === 'charge'
+          ? await previewLatestCharge(car.id, fmt)
+          : await buildPeriod(kind, kind === 'family' ? list : [car], new Date(), fmt);
+  if (!msg) {
+    logger.info('无可用记录');
+    return false;
+  }
+  if (dry) console.log(msg.title + '\n' + msg.content);
+  else {
+    if (!recipients(car.id, kind).length) throw Error('请先指定接收渠道');
+    await deliver(car.id, kind, msg);
+    logger.info('发送完成');
+  }
+  return false;
 }
 
 main()

@@ -1,0 +1,10 @@
+{
+  "reports": ["monthly", "yearly"],
+  "channels": {
+    "owner": { "type": "pushplus" }
+  },
+  "routes": { "default": ["owner"] },
+  "cars": {
+    "1": { "home": "家", "work": "公司" }
+  }
+}

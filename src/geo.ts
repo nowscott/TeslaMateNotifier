@@ -45,6 +45,8 @@ async function loadCache(): Promise<Record<string, string>> {
 function persistCache(): Promise<void> {
   persistChain = persistChain.then(async () => {
     try {
+      const keys = Object.keys(cache!);
+      for (const key of keys.slice(0, Math.max(0, keys.length - 2000))) delete cache![key];
       await mkdir(config.dataDir, { recursive: true });
       const tmp = `${CACHE_FILE()}.tmp`;
       await writeFile(tmp, JSON.stringify(cache ?? {}), 'utf8');
@@ -64,14 +66,26 @@ async function throttle(): Promise<void> {
 }
 
 export function shortPlace(name: string): string {
-  const parts = name.split(',').map((s) => s.trim()).filter(Boolean);
+  const parts = name
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
   return parts.length ? parts.slice(0, 2).join(' · ') : '未解析地点';
 }
 
 /** 从 Nominatim addressdetails 拼短地名：片区名优先，路名做补充；路名像隧道/地库的就只留片区名 */
 export function placeFromAddress(a: NominatimAddress, displayName = ''): string {
   let area = '';
-  for (const k of ['neighbourhood', 'quarter', 'residential', 'village', 'hamlet', 'suburb', 'town', 'city_district']) {
+  for (const k of [
+    'neighbourhood',
+    'quarter',
+    'residential',
+    'village',
+    'hamlet',
+    'suburb',
+    'town',
+    'city_district',
+  ]) {
     if (a[k]) {
       area = a[k] as string;
       break;
@@ -206,7 +220,10 @@ async function nearbyLandmark(lat: number, lon: number): Promise<string> {
         try {
           const res = await fetch(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': config.nominatim.userAgent },
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded',
+              'User-Agent': config.nominatim.userAgent,
+            },
             body: `data=${encodeURIComponent(q)}`,
             signal: AbortSignal.timeout(config.overpass.timeoutMs),
           });
@@ -234,7 +251,13 @@ async function nearbyLandmark(lat: number, lon: number): Promise<string> {
       let bonus = 0;
       if (tags.tourism || tags.leisure === 'park') bonus = 500;
       else if (tags.man_made === 'bridge') bonus = 350;
-      else if (tags.amenity === 'mall' || tags.amenity === 'university' || tags.amenity === 'college' || tags.amenity === 'hospital') bonus = 300;
+      else if (
+        tags.amenity === 'mall' ||
+        tags.amenity === 'university' ||
+        tags.amenity === 'college' ||
+        tags.amenity === 'hospital'
+      )
+        bonus = 300;
       else if (tags.amenity === 'marketplace') bonus = 250;
       else if (tags.place) bonus = 120;
       const score = d - bonus;
@@ -308,7 +331,10 @@ export async function landmarksAlong(
   const skip = new Set([head(startName), head(endName)]);
   const results: RouteLandmark[] = [];
   let prev = '';
-  for (const frac of [0.2, 0.4, 0.6, 0.8]) {
+  const km = pts.slice(1).reduce((sum, p, i) => sum + haversine(pts[i], p), 0) / 1000;
+  const count = Math.min(4, Math.ceil(km / 4));
+  for (let i = 1; i <= count; i++) {
+    const frac = i / (count + 1);
     const p = pointAtFraction(pts, frac);
     const label = (await nearbyLandmark(p.lat, p.lon)) || (await landmarkAt(p.lat, p.lon));
     const h = head(label);

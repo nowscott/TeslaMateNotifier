@@ -310,8 +310,7 @@ export async function buildChargeEndHtmlMessage(r: ChargeRow): Promise<OutgoingM
     );
   }
   if (r.energyUsed > added && added > 0) {
-    const eff = Math.min(100, (added / r.energyUsed) * 100);
-    rows.push(kv('🔌 电网消耗', `${f1(r.energyUsed)} kWh（效率 ${f0(eff)}%）`));
+    rows.push(kv('🔌 电网消耗', `${f1(r.energyUsed)} kWh`));
   }
   if (r.cost) {
     const c = Number(r.cost);

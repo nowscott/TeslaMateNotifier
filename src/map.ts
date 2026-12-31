@@ -15,12 +15,34 @@ interface XY {
   y: number;
 }
 
-function decimate<T>(points: T[], maxPoints: number): T[] {
-  if (points.length <= maxPoints) return points;
-  const step = (points.length - 1) / (maxPoints - 1);
-  const out: T[] = [];
-  for (let i = 0; i < maxPoints; i++) out.push(points[Math.round(i * step)]);
-  return out;
+// 逐次保留离当前折线最远的点，避免等时间抽样削平转弯。
+function decimate(points: XY[], limit: number) {
+  const keep = [0, points.length - 1];
+  while (keep.length < limit) {
+    let best = 0,
+      index = 0,
+      at = 0;
+    for (let j = 1; j < keep.length; j++) {
+      const a = points[keep[j - 1]],
+        b = points[keep[j]];
+      const dx = b.x - a.x,
+        dy = b.y - a.y;
+      for (let i = keep[j - 1] + 1; i < keep[j]; i++) {
+        const x = points[i].x - a.x,
+          y = points[i].y - a.y;
+        const t = Math.max(0, Math.min(1, (x * dx + y * dy) / (dx * dx + dy * dy || 1)));
+        const d = (x - t * dx) ** 2 + (y - t * dy) ** 2;
+        if (d > best) {
+          best = d;
+          index = i;
+          at = j;
+        }
+      }
+    }
+    if (!index) break;
+    keep.splice(at, 0, index);
+  }
+  return keep.map((i) => points[i]);
 }
 
 /** 经纬度 → 本地平面米（等距圆柱近似），北为上 */
@@ -102,7 +124,7 @@ export function buildRouteMapHtml(points: TrackPoint[], opts: RouteMapOptions = 
   if (points.length < 2) return '';
 
   // 抽稀到 ≤26 点：控制 div 数量，Pushplus 页面更轻（每段会生成 2 个 div，56 点会超过 2 万字上限）
-  const meters = toMeters(decimate(points, 26));
+  const meters = decimate(toMeters(points), 26);
   const xs = meters.map((p) => p.x);
   const ys = meters.map((p) => p.y);
   const minX = Math.min(...xs);

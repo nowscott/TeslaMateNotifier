@@ -3,6 +3,7 @@ import { query, queryOne } from '../db.js';
 export interface ChargeRow {
   id: number;
   carName: string;
+  carId: number;
   startLocal: string; // MM/DD HH:mm
   endLocal: string; // HH:mm（未结束时为空串）
   energyAdded: number;
@@ -22,7 +23,7 @@ export interface ChargeRow {
 }
 
 const CHARGE_SQL = `
-select cp.id as "id",
+select cp.id as "id", cp.car_id as "carId",
   coalesce(c.name, '我的特斯拉') as "carName",
   to_char(cp.start_date at time zone 'UTC' at time zone 'Asia/Shanghai', 'MM/DD HH24:MI') as "startLocal",
   coalesce(to_char(cp.end_date at time zone 'UTC' at time zone 'Asia/Shanghai', 'HH24:MI'), '') as "endLocal",
@@ -45,33 +46,36 @@ join cars c on c.id = cp.car_id
 left join addresses a on a.id = cp.address_id
 left join geofences g on g.id = cp.geofence_id
 left join positions p on p.id = cp.position_id
-where cp.id = $1`;
+where cp.id = $1 and cp.car_id = $2`;
 
-export async function maxEndedChargeId(): Promise<number> {
-  const row = await queryOne<{ id: number }>('select coalesce(max(id), 0)::int as id from charging_processes where end_date is not null');
+export async function maxEndedChargeId(carId: number): Promise<number> {
+  const row = await queryOne<{ id: number }>(
+    'select coalesce(max(id), 0)::int as id from charging_processes where end_date is not null and car_id = $1',
+    [carId],
+  );
   return row?.id ?? 0;
 }
 
-export async function fetchCharge(chargeId: number): Promise<ChargeRow | null> {
-  return queryOne<ChargeRow>(CHARGE_SQL, [chargeId]);
+export async function fetchCharge(chargeId: number, carId: number): Promise<ChargeRow | null> {
+  return queryOne<ChargeRow>(CHARGE_SQL, [chargeId, carId]);
 }
 
 /** 还在充电中（未结束）、ID > afterId 的记录 */
-export async function openChargeIds(afterId: number): Promise<number[]> {
+export async function openChargeIds(afterId: number, carId: number): Promise<number[]> {
   const rows = await query<{ id: number }>(
-    'select id from charging_processes where end_date is null and id > $1 order by id',
-    [afterId],
+    'select id from charging_processes where end_date is null and id > $1 and car_id = $2 order by id',
+    [afterId, carId],
   );
   return rows.map((r) => r.id);
 }
 
 /** 已结束、ID > afterId、结束时间早于 cutoff 的记录 */
-export async function endedChargeIds(afterId: number, cutoffUtcNaive: string): Promise<number[]> {
+export async function endedChargeIds(afterId: number, cutoffUtcNaive: string, carId: number): Promise<number[]> {
   const rows = await query<{ id: number }>(
     `select id from charging_processes
-     where end_date is not null and id > $1 and end_date <= $2
+     where end_date is not null and id > $1 and end_date <= $2 and car_id = $3
      order by id`,
-    [afterId, cutoffUtcNaive],
+    [afterId, cutoffUtcNaive, carId],
   );
   return rows.map((r) => r.id);
 }

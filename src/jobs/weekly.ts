@@ -3,16 +3,27 @@ import { logger } from '../logger.js';
 import { buildWeeklyHtmlMessage } from '../messages/html.js';
 import { buildWeeklyMessage, formatDateRange } from '../messages/weekly.js';
 import type { OutgoingMessage } from '../messages/types.js';
-import { push } from '../pushplus.js';
-import { chargeStats, dailyDriveKm, driveStats, firstCar, latestPosition, longestDrive } from '../repos/reports.js';
+import { deliver } from '../delivery.js';
+import { append } from '../metrics.js';
+import {
+  chargeStats,
+  dailyDriveKm,
+  driveStats,
+  type CarRow,
+  latestPosition,
+  longestDrive,
+} from '../repos/reports.js';
 import type { StateStore } from '../state.js';
 import { cstDateKey, lastWeeklySlot, reportPeriod, utcNaive } from '../time.js';
 import type { MessageFormat } from './trip.js';
 
-export async function buildWeeklyReport(now: Date = new Date(), format?: MessageFormat): Promise<OutgoingMessage> {
-  const car = await firstCar();
-  if (!car) return { title: '📊 TeslaMate 周报', content: '还没有绑定车辆。', template: 'markdown' };
+import { costs } from './periods.js';
 
+export async function buildWeeklyReport(
+  car: CarRow,
+  now: Date = new Date(),
+  format?: MessageFormat,
+): Promise<OutgoingMessage> {
   const { start: weekStart, end, lastDay, weekday, previous } = reportPeriod(now, config.weekly.full);
   const weekStartUtc = utcNaive(weekStart);
   const prevStartUtc = utcNaive(previous);
@@ -40,7 +51,9 @@ export async function buildWeeklyReport(now: Date = new Date(), format?: Message
     position,
     daily,
   };
-  return (format ?? config.messages.format) === 'html' ? buildWeeklyHtmlMessage(data) : buildWeeklyMessage(data);
+  const msg =
+    (format ?? config.messages.format) === 'html' ? buildWeeklyHtmlMessage(data) : buildWeeklyMessage(data);
+  return append(msg, await costs(car.id, weekStartUtc, nowUtc, cur.km, ccur.cost, ccur.n, ccur.costed));
 }
 
 /**
@@ -59,13 +72,13 @@ export async function runWeeklyDue(store: StateStore, now: Date = new Date()): P
   if (lagHours > config.weekly.catchUpHours) {
     state.weekly.lastSlotKey = key;
     await store.save();
-    logger.info(`周报：已错过 ${key} 周报 的窗口（晚了 ${lagHours.toFixed(1)} 小时），跳过本次`);
+    logger.info(`周报：已错过 ${key} 周报的窗口（晚了 ${lagHours.toFixed(1)} 小时），跳过本次`);
     return;
   }
 
-  const msg = await buildWeeklyReport(slot);
-  const res = await push(msg.title, msg.content, msg.template);
+  const msg = await buildWeeklyReport({ id: store.carId, name: store.carName }, slot);
+  await deliver(store.carId, 'weekly', msg, store, key);
   state.weekly.lastSlotKey = key;
   await store.save();
-  logger.info(`周报已推送：${msg.title} => ${res.msg}`);
+  logger.info(`周报已推送：${msg.title}`);
 }

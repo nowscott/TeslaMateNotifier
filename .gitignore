@@ -12,3 +12,7 @@ state.json*
 geocode-cache.json*
 *.pem
 *.key
+settings.json
+state-*.json*
+heartbeat
+*.tar.gz

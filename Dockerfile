@@ -17,4 +17,5 @@ COPY --from=build --chown=node:node /app/package.json ./package.json
 RUN mkdir /data && chown node:node /data
 ENV DATA_DIR=/data
 USER node
+HEALTHCHECK --interval=60s --timeout=5s --start-period=120s --retries=3 CMD node -e "process.exit(Date.now()-Number(require('fs').readFileSync(process.env.DATA_DIR+'/heartbeat','utf8'))<240000?0:1)"
 CMD ["node", "dist/index.js"]
