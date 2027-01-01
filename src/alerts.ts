@@ -32,7 +32,7 @@ export function startMQTT() {
   c.on('message', (topic, buf) => {
     const [id, k] = topic.slice(root.length).split('/');
     if (
-      !/^(state|healthy|battery_level|since|charging_state|plugged_in|charge_limit_soc|time_to_full_charge|locked|windows_open|shift_state|is_user_present|geofence|tpms_soft_warning_(fl|fr|rl|rr))$/.test(
+      !/^(state|healthy|battery_level|since|charging_state|plugged_in|charge_limit_soc|time_to_full_charge|locked|windows_open|shift_state|is_user_present|geofence|sentry_mode|tpms_soft_warning_(fl|fr|rl|rr))$/.test(
         k,
       )
     )
@@ -110,7 +110,11 @@ export function evaluate(p: Profile, s: Snapshot, f: Fields, flags: Flags, now: 
   );
   check(
     'awake',
-    parked && !charging && s.state === 'online' && Math.min(s.park, s.online) >= (p.awake ?? 120),
+    parked &&
+      !charging &&
+      f.sentry_mode !== 'true' &&
+      s.state === 'online' &&
+      Math.min(s.park, s.online) >= (p.awake ?? 120),
     0,
     '车辆停车后持续在线超过 ' + (p.awake ?? 120) + ' 分钟',
   );

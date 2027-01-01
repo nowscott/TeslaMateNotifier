@@ -803,7 +803,7 @@ function rules() {
   ];
   return '<div class="al-page"><div class="tip ' + (live.connected ? '' : 'alert') + '"><b>' + (live.connected ? 'MQTT 已连接' : 'MQTT 未连接') + '</b> · ' + (live.connected ? '实时车窗、车锁和充电中断判断可用。' : '实时车窗、车锁和充电中断判断暂不可用。') + ' 数据超过 15 分钟或车辆离线时暂停判断，每种异常持续期间仅提醒一次。</div>' +
     '<div class="al-summary"><div class="kd-stat"><span>已开启提醒</span><b>' + enabledCount + '<small> / ' + Object.keys(ruleNames).length + '</small></b><small>每种异常持续期间提醒一次</small></div><div class="kd-stat"><span>提醒渠道</span><b class="kd-text">' + esc((s.routes.alert ?? s.routes.default ?? []).join('、') || '未单独设置') + '</b><small>使用消息分配中的“车辆提醒”渠道</small></div></div>' +
-    '<section class="box"><div class="lg-box-head"><h2>提醒项 · ' + esc(d.car.name) + '</h2><span>' + enabledCount + ' 项开启</span></div><div class="al-grid">' + alertCards + '</div><p class="al-note">车窗与车锁提醒需要确认车内无人；胎压默认只采用车辆发出的警告。</p></section>' +
+    '<section class="box"><div class="lg-box-head"><h2>提醒项 · ' + esc(d.car.name) + '</h2><span>' + enabledCount + ' 项开启</span></div><div class="al-grid">' + alertCards + '</div><p class="al-note">车窗与车锁提醒需要确认车内无人；胎压默认只采用车辆发出的警告；哨兵模式开启时不会触发“停车持续在线”。</p></section>' +
     '<section class="box"><div class="lg-box-head"><h2>触发阈值</h2><span>只读配置</span></div><div class="al-th-grid">' + thresholds.map(([k, v]) => '<div class="al-th"><span>' + esc(k) + '</span><b>' + esc(v) + '</b></div>').join('') + '</div></section></div>';
 }
 function costs() {

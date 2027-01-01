@@ -95,6 +95,26 @@ test('八类提醒、延迟触发、离线与驾驶状态抑制以及恢复后�
   );
   assert.ok(later.includes('low') && later.includes('interrupted') && !later.includes('unlock'));
 });
+test('哨兵模式开启时抑制停车持续在线提醒', () => {
+  const p = { alerts: ['awake', 'low'], awake: 120 };
+  const s = {
+    age: 2,
+    pressure: 2.5,
+    battery: 15,
+    park: 140,
+    baseline: null,
+    driving: false,
+    charging: false,
+    state: 'online',
+    online: 135,
+  };
+  assert.equal(
+    evaluate(p, s, { sentry_mode: 'true' }, {}, 0).some((x) => x.rule === 'awake'),
+    false,
+  );
+  const rules = evaluate(p, s, { sentry_mode: 'false' }, {}, 0).map((x) => x.rule);
+  assert.ok(rules.includes('awake') && rules.includes('low'));
+});
 test('面板认证、凭据脱敏、路由校验、模拟预览和重发去重', async (t) => {
   const server = startAdmin();
   await once(server, 'listening');
